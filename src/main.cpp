@@ -176,6 +176,12 @@ static std::string iniStr(const char* sec, const char* key, const std::string& d
     return k->second;
 }
 
+// Live-effect helpers, defined in the panel section below. loadConfig calls
+// them so a ShowOverlay/LogToFile edit takes effect on EVERY load path —
+// first launch and ini hot-reload alike — without a restart.
+static void panelSetOverlay(bool on);
+static void panelSetLog(bool on);
+
 static void loadConfig() {
     wchar_t exePath[MAX_PATH];
     GetModuleFileNameW(nullptr, exePath, MAX_PATH);
@@ -231,6 +237,13 @@ static void loadConfig() {
     const bool classChanged = (wcscmp(g_cfg.windowClass, c.windowClass) != 0);
     g_cfg = c;
     if (classChanged) g_classBound = false;
+    // Sync the config's live-effect side on EVERY load path (first launch and
+    // ini hot-reload alike): a ShowOverlay/LogToFile edit in the ini must take
+    // effect without a restart, like every other key. Both helpers are
+    // idempotent (they no-op when state already matches), so calling them here
+    // is safe even though the panel and wWinMain also drive them.
+    panelSetOverlay(g_cfg.showOverlay);
+    panelSetLog(g_cfg.logToFile);
     logf("config loaded: color=%02X%02X%02X tol=%d box=%d min=%d mode=%d",
          c.targetR, c.targetG, c.targetB, c.tolerance, c.sampleSize, c.minMatches, c.fireMode);
 }
@@ -750,9 +763,13 @@ static bool g_panelIniWritable = true; // set false once a write-back fails
 static bool writeIniFile(const std::string& data) {
     FILE* f = _wfopen(g_iniPath.c_str(), L"wb");
     if (!f) return false;
-    fwrite(data.c_str(), 1, data.size(), f);
-    fclose(f);
-    return true;
+    // Both can fail independently: fwrite on a full/read-only volume, fclose
+    // on a failed flush. Without these checks a failed write reported success
+    // and the panel kept claiming the ini mirrored the UI.
+    size_t wrote = fwrite(data.c_str(), 1, data.size(), f);
+    bool ok = (wrote == data.size());
+    if (fclose(f) != 0) ok = false;
+    return ok;
 }
 
 // Write one key back into the ini file (see applyIniWrite). Returns false if
@@ -1344,24 +1361,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     CreateMutexW(nullptr, TRUE, L"Local\\RiotInputSync");
     if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
 
+    // loadConfig opens the log (panelSetLog) and creates the overlay
+    // (panelSetOverlay) itself, so the first "config loaded" line lands on
+    // disk and ShowOverlay/LogToFile edits in the ini apply on hot-reload too.
     loadConfig();
-    if (g_cfg.logToFile) {
-        std::wstring logPath = g_iniPath;
-        size_t dot = logPath.find_last_of(L'.');
-        size_t sep = logPath.find_last_of(L"\\/");
-        if (dot != std::wstring::npos && (sep == std::wstring::npos || dot > sep))
-            logPath = logPath.substr(0, dot) + L".log";
-        else
-            logPath += L".log";
-        g_log = _wfopen(logPath.c_str(), L"w");
-    }
 
     // Wait for the game instead of dying: launch the exe whenever, it attaches
     // the moment VALORANT appears. (Replaces the old MessageBoxW exit path —
     // one less import, one less visible artifact.)
     findGameWindow();
 
-    if (g_cfg.showOverlay) createOverlay();
     if (g_cfg.showPanel) createPanel();
 
     // ---- trigger state machine ----
