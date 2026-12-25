@@ -1533,9 +1533,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
 
         // Adaptive cadence: idle (disarmed, not firing) = light ~125 Hz poll;
         // armed/firing = ~1 kHz. An idle bot is behaviourally a trivial
-        // background app, not a constant 1 kHz screen reader.
+        // background app, not a constant 1 kHz screen reader. The idle sleep
+        // carries a small random offset so the background poll is not a
+        // perfectly periodic fingerprint either.
         const bool busy = armed || firing || burstActive || g_cfg.fireWhileVisible;
-        Sleep(busy ? 1 : 8);
+        if (busy) {
+            Sleep(1);
+        } else {
+            rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
+            Sleep(8 + (int)((rngState >> 33) % 3));  // 8-10 ms
+        }
     }
 
 done:
