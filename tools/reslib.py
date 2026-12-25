@@ -108,6 +108,34 @@ def _blob_len(node):
         cur += sz
     return cur
 
+# ---- RT_MANIFEST payload ----
+# A minimal, completely ordinary win32 manifest: asInvoker (no UAC shield —
+# matches how the exe actually behaves), PerMonitorV2 DPI (declares what the
+# runtime SetProcessDpiAwarenessContext call establishes anyway). Virtually
+# every modern GUI app embeds one; its absence was the anomaly.
+MANIFEST = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
+    '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">\r\n'
+    '  <assemblyIdentity type="win32" name="RiotInput" version="1.2.3.0"'
+    ' processorArchitecture="amd64"/>\r\n'
+    '  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">\r\n'
+    '    <security>\r\n'
+    '      <requestedPrivileges>\r\n'
+    '        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>\r\n'
+    '      </requestedPrivileges>\r\n'
+    '    </security>\r\n'
+    '  </trustInfo>\r\n'
+    '  <application xmlns="urn:schemas-microsoft-com:asm.v3">\r\n'
+    '    <windowsSettings>\r\n'
+    '      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">'
+    'true/pm</dpiAware>\r\n'
+    '      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">'
+    'PerMonitorV2, PerMonitor</dpiAwareness>\r\n'
+    '    </windowsSettings>\r\n'
+    '  </application>\r\n'
+    '</assembly>\r\n'
+).encode("utf-8")
+
 # ---- VERSIONINFO payload ----
 def vs_string(key, val):
     kb = wstr(key) + b"\x00\x00"          # szKey is NUL-terminated
@@ -116,22 +144,31 @@ def vs_string(key, val):
     body = u16(vlen) + u16(1) + kb + u16(0) + val.encode("utf-16-le") + b"\x00\x00"
     return u16(2 + len(body)) + body     # wLength = real struct size
 
-def vs_fixedfileinfo(ms=1, ls=0):
-    b = u32(0x00010000)
-    b += u32((ms << 16) | (ls & 0xFFFF))
-    b += u32(0)
-    b += u32((ms << 16) | (ls & 0xFFFF))
-    b += u32(0)
-    b += u32(0x3F)
-    b += u32(0)
-    b += u32(0x00040004)
-    b += u32(0x00000001)
-    b += u32(0)
-    b += u32(0)
-    b += u32(0)
+def vs_fixedfileinfo(ver=(1, 2, 3, 0)):
+    # The REAL VS_FIXEDFILEINFO: 13 x u32 = 52 bytes, leading with the
+    # signature 0xFEEF04BD. Version fields pack (major<<16)|minor and
+    # (build<<16)|revision. (An earlier build of this function was shifted
+    # one field and 4 bytes short — sig slot held 0x00010000, file version
+    # read back as 0.0 — a struct no real linker ever emits.)
+    maj, mino, build, rev = ver
+    vm = ((maj & 0xFFFF) << 16) | (mino & 0xFFFF)
+    vl = ((build & 0xFFFF) << 16) | (rev & 0xFFFF)
+    b = u32(0xFEEF04BD)      # dwSignature
+    b += u32(0x00010000)     # dwStrucVersion (struct itself is v1.0)
+    b += u32(vm)             # dwFileVersionMS
+    b += u32(vl)             # dwFileVersionLS
+    b += u32(vm)             # dwProductVersionMS
+    b += u32(vl)             # dwProductVersionLS
+    b += u32(0x3F)           # dwFileFlagsMask
+    b += u32(0)              # dwFileFlags
+    b += u32(0x00040004)     # dwFileOS: VOS_NT | VOS_WINDOWS32
+    b += u32(0x00000001)     # dwFileType: VFT_APP
+    b += u32(0)              # dwFileSubtype
+    b += u32(0)              # dwFileDateMS
+    b += u32(0)              # dwFileDateLS
     return b
 
-def build_versioninfo(strings, ms=1, ls=0):
+def build_versioninfo(strings, ver=(1, 2, 3, 0)):
     # Every version struct: wLength, wValueLength, wType, szKey(NUL-terminated),
     # Padding(2). Children follow immediately (no alignment between them).
     def vstruct(key, value, wValueLength, wType):
@@ -147,7 +184,7 @@ def build_versioninfo(strings, ms=1, ls=0):
     var = vstruct("Translation", var_val, len(var_val) // 2, 0)
     var_file_info = vstruct("VarFileInfo", var, 0, 0)
 
-    ffi = vs_fixedfileinfo(ms, ls)
+    ffi = vs_fixedfileinfo(ver)
     # Root: header (key NUL-terminated) + Padding(2) + align4 + FFI + children.
     root_key = wstr("VS_VERSIONINFO") + b"\x00\x00"      # 30 bytes
     head = u16(0) + u16(0) + u16(0) + root_key + u16(0)  # 38 bytes

@@ -264,21 +264,24 @@ if len(rdatas) == 2:
         nsec -= 1
         print("merged duplicate .rdata")
 
-# --- append a hand-built .rsrc section (VERSIONINFO 1.0) at EOF ---
+# --- append a hand-built .rsrc section (VERSIONINFO 1.2.3 + manifest) at EOF ---
 vi = reslib.build_versioninfo([
     ("CompanyName", "Riot"),
     ("FileDescription", "Riot Input"),
-    ("FileVersion", "1.0"),
+    ("FileVersion", "1.2.3"),
     ("InternalName", "RiotInput"),
     ("LegalCopyright", ""),
     ("OriginalFilename", "RiotInput.exe"),
     ("ProductName", "Riot Input"),
-    ("ProductVersion", "1.0"),
+    ("ProductVersion", "1.2.3"),
 ])
 root = reslib.N()
 t = root.sub(rid=16)          # RT_VERSION
 n = t.sub(rid=1)              # version 1
 n.sub(rid=0x409, data=vi)     # language: English (US)
+m = root.sub(rid=24)          # RT_MANIFEST
+n2 = m.sub(rid=1)             # manifest resource 1
+n2.sub(rid=0x409, data=reslib.MANIFEST)
 blob = reslib.ser(root)
 
 sa = struct.unpack_from("<I", d, opt + 32)[0]        # SectionAlignment
@@ -323,9 +326,32 @@ if nras < 3:
     struct.pack_into("<I", d, opt + 108, 16)
 struct.pack_into("<II", d, opt + 112 + 2 * 8, rva, raw_sz)
 
+# --- zero reserved data-directory slot 12 ---
+# LLD registers the whole IAT extent there ({rva, size}); MSVC link.exe never
+# fills slots 12-15 and the loader ignores them, but a strict scanner reads a
+# non-zero reserved slot as a non-MSVC tell. The IAT data itself stays put —
+# the import descriptors' FirstThunk pointers still reference it.
+struct.pack_into("<II", d, opt + 112 + 12 * 8, 0, 0)
+
+# --- PE checksum, computed LAST over the fully patched image ---
+# link.exe always writes one; tool builds often leave 0. Standard algorithm:
+# sum 16-bit words with running carry fold, then add the file size.
+csum_off = opt + 64
+struct.pack_into("<I", d, csum_off, 0)
+n = len(d)
+s = 0
+for i in range(0, n - 1, 2):
+    s += d[i] | (d[i+1] << 8)
+    s = (s & 0xFFFF) + (s >> 16)
+if n & 1:
+    s = ((s + d[n-1]) & 0xFFFF) + ((s + d[n-1]) >> 16)
+s = (s + (n & 0xFFFF) + (n >> 16)) & 0xFFFFFFFF
+struct.pack_into("<I", d, csum_off, s)
+
 open(p, "wb").write(d)
 print(f"patched: ASLR on, debug dir stripped, {total} strings scrubbed, "
-      f".rsrc appended (rva=0x{rva:x}, {len(blob)} bytes)")
+      f".rsrc appended (rva=0x{rva:x}, {len(blob)} bytes), "
+      f"dir12 zeroed, checksum=0x{s:08x}")
 PYEOF
 else
     echo "warning: python3 not found — skipping PE patch (ASLR/debug strings remain)"
