@@ -55,11 +55,16 @@ import reslib
 d = bytearray(open(p, "rb").read())
 pe = struct.unpack_from("<I", d, 0x3C)[0]
 opt = pe + 24
-struct.pack_into("<I", d, pe + 8, int(time.time()))   # plausible link-time stamp
+ts = int(time.time())
+struct.pack_into("<I", d, pe + 8, ts)                 # plausible link-time stamp
 co = pe + 22
 chars = struct.unpack_from("<H", d, co)[0]
 if not (chars & 0x40):
     struct.pack_into("<H", d, co, chars | 0x40)   # DYNAMIC_BASE (ASLR)
+# MSVC-conformant stack default: Zig's lld stamps a 16 MiB reserve (its own
+# default); link.exe carries 1 MiB / 4 KiB, which is what virtually every
+# MSVC-linked exe shows. Commit is already 0x1000 — align the reserve only.
+struct.pack_into("<Q", d, opt + 72, 0x100000)     # SizeOfStackReserve (PE32+)
 dd = opt + 112 + 6 * 8                             # Debug data directory (PE32+)
 if struct.unpack_from("<I", d, dd + 4)[0]:
     struct.pack_into("<II", d, dd, 0, 0)          # loader ignores CV/PDB info
@@ -282,7 +287,7 @@ n.sub(rid=0x409, data=vi)     # language: English (US)
 m = root.sub(rid=24)          # RT_MANIFEST
 n2 = m.sub(rid=1)             # manifest resource 1
 n2.sub(rid=0x409, data=reslib.MANIFEST)
-blob = reslib.ser(root)
+blob = reslib.ser(root, tstamp=ts)   # dir headers carry the same link time
 
 sa = struct.unpack_from("<I", d, opt + 32)[0]        # SectionAlignment
 # new section RVA: first 4-aligned slot past the end of every existing section

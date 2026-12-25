@@ -29,15 +29,17 @@ class N:
 def _esz(k):
     return 2 + len(k.name.encode("utf-16-le")) + 4 if k.name is not None else 8
 
-def ser(node, base=0):
+def ser(node, base=0, tstamp=0):
     """Serialize a resource directory. `base` = absolute offset of this
     directory's blob within the whole .rsrc section. ALL OffsetToData values
     written (subdir pointers, leaf->data-entry pointers, data-entry->payload
-    pointers) are absolute, per the PE spec."""
+    pointers) are absolute, per the PE spec. `tstamp` goes into every dir
+    header's TimeDateStamp (link.exe stamps the link time there; zero is the
+    "never stamped" look)."""
     named = sorted([k for k in node.kids if k.name is not None], key=lambda k: k.name)
     ids   = sorted([k for k in node.kids if k.rid is not None], key=lambda k: k.rid)
     ordered = named + ids
-    hdr = u32(0) + u32(0) + u16(0) + u16(0) + u16(len(named)) + u16(len(ids))
+    hdr = u32(0) + u32(tstamp) + u16(0) + u16(0) + u16(len(named)) + u16(len(ids))
     entries_sz = sum(_esz(k) for k in ordered)
     n_leaves = sum(1 for k in ordered if k.data is not None)
 
@@ -89,7 +91,7 @@ def ser(node, base=0):
         if k.data is not None:
             body += k.data
         else:
-            body += ser(k, pay_off[i])   # recurse with absolute base
+            body += ser(k, pay_off[i], tstamp)   # recurse with absolute base
     return bytes(body)
 
 def _blob_len(node):
