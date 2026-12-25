@@ -203,7 +203,7 @@ static void loadConfig() {
     c.burstDelayMs = clampInt(haveIni ? iniInt("Trigger", "BurstDelayMs", c.burstDelayMs) : c.burstDelayMs, 10, 1000);
 
     c.triggerVK = haveIni ? iniInt("Input", "TriggerVK", c.triggerVK) : c.triggerVK;
-    if (c.triggerVK <= 0) c.triggerVK = 'V';
+    if (c.triggerVK <= 0 || c.triggerVK > 254) c.triggerVK = 'V'; // GetAsyncKeyState takes 1..254
     c.fireKey = haveIni ? (iniInt("Input", "FireKey", c.fireKey) == 2 ? 2 : 1) : c.fireKey;
 
     std::string cls = haveIni ? iniStr("Target", "WindowClass", "RiotWindowClass") : std::string("RiotWindowClass");
@@ -218,7 +218,11 @@ static void loadConfig() {
     c.logToFile = haveIni ? iniInt("Misc", "LogToFile", c.logToFile ? 1 : 0) != 0 : c.logToFile;
     c.showPanel = haveIni ? iniInt("Misc", "ShowPanel", c.showPanel ? 1 : 0) != 0 : c.showPanel;
     c.panelVK = haveIni ? iniInt("Misc", "PanelVK", c.panelVK) : c.panelVK;
-    if (c.panelVK <= 0 || c.panelVK == c.triggerVK) c.panelVK = VK_INSERT;
+    // The two hotkeys must be distinct: one physical key can't both arm the
+    // trigger and toggle the panel. Insert is the panel's home key; if the
+    // trigger already owns Insert, fall back to Home instead of colliding.
+    if (c.panelVK <= 0 || c.panelVK > 254) c.panelVK = VK_INSERT;
+    if (c.panelVK == c.triggerVK) c.panelVK = (c.triggerVK == VK_INSERT) ? VK_HOME : VK_INSERT;
 
     g_cfg = c;
     logf("config loaded: color=%02X%02X%02X tol=%d box=%d min=%d mode=%d",
@@ -668,15 +672,20 @@ static void layoutPanel() {
     addS(L"Burst delay", &g_cfg.burstDelayMs, 10, 1000, 5, false, "Trigger", "BurstDelayMs", 1, 6);
 }
 
-// Write one key back into the ini file, preserving comments and formatting of
-// untouched lines. If the key or section is missing, append it. Returns false
-// if the file could not be written at all (then the panel is session-only).
-static bool writeIniValue(const char* sec, const char* key, int val) {
-    std::string data;
-    {
-        FILE* f = _wfopen(g_iniPath.c_str(), L"rb");
-        if (f) { char c; while (fread(&c, 1, 1, f) == 1) data.push_back(c); fclose(f); }
-    }
+static bool readIniFile(std::string& data) {
+    data.clear();
+    FILE* f = _wfopen(g_iniPath.c_str(), L"rb");
+    if (!f) return false;
+    char c;
+    while (fread(&c, 1, 1, f) == 1) data.push_back(c);
+    fclose(f);
+    return true;
+}
+
+// Apply one "set this key" to an in-memory ini buffer: rewrite the matching
+// line in place, preserving comments and formatting of untouched lines; if
+// the key or section is missing, append it. The result replaces `data`.
+static void applyIniWrite(std::string& data, const char* sec, const char* key, int val) {
     std::string out;
     bool inSec = false, found = false;
     size_t pos = 0;
@@ -726,11 +735,50 @@ static bool writeIniValue(const char* sec, const char* key, int val) {
         if (!out.empty()) out += "\r\n";
         out += "[" + std::string(sec) + "]\r\n" + std::string(key) + " = " + std::to_string(val) + "\r\n";
     }
+    data.swap(out);
+}
+
+static bool g_panelIniWritable = true; // set false once a write-back fails
+
+static bool writeIniFile(const std::string& data) {
     FILE* f = _wfopen(g_iniPath.c_str(), L"wb");
     if (!f) return false;
-    fwrite(out.c_str(), 1, out.size(), f);
+    fwrite(data.c_str(), 1, data.size(), f);
     fclose(f);
     return true;
+}
+
+// Write one key back into the ini file (see applyIniWrite). Returns false if
+// the file could not be written at all (then the panel is session-only).
+static bool writeIniValue(const char* sec, const char* key, int val) {
+    std::string data;
+    readIniFile(data);
+    applyIniWrite(data, sec, key, val);
+    return writeIniFile(data);
+}
+
+// Drag coalescing: a slider/colour drag fires one write per mouse-move event —
+// dozens of full read-modify-write cycles per second on the same keys. Batch
+// them instead: last value per key wins, and the batch lands in ONE file pass
+// on mouse-up, on a 250 ms idle timer, or at window teardown.
+struct IniPend { std::string sec, key; int val; };
+static std::vector<IniPend> g_iniPend;
+
+static void pendIniWrite(const char* sec, const char* key, int val) {
+    for (auto& p : g_iniPend)
+        if (p.sec == sec && p.key == key) { p.val = val; return; } // last write wins
+    g_iniPend.push_back({ std::string(sec), std::string(key), val });
+    if (g_panel) SetTimer(g_panel, 1, 250, nullptr); // safety-net flush if mouse-up never comes
+}
+
+static void flushIniPending() {
+    if (g_panel) KillTimer(g_panel, 1); // disarm the safety net either way
+    if (g_iniPend.empty()) return;
+    std::string data;
+    readIniFile(data);
+    for (const auto& p : g_iniPend) applyIniWrite(data, p.sec.c_str(), p.key.c_str(), p.val);
+    g_iniPend.clear();
+    if (!writeIniFile(data)) g_panelIniWritable = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -903,10 +951,13 @@ static void paintPanel(HWND h) {
         }
         case PK_SEG: {
             text(mem, lr, c.label, g_fUi, CText, 0);
-            int segW = (c.rc.right - c.rc.left - 28) / 2;
+            // 14px margins + a 4px gap: subtracting the gap from the budget
+            // keeps the pair symmetric, so the row midpoint — the hit-test
+            // split — falls exactly between the two pills.
+            int segW = (c.rc.right - c.rc.left - 32) / 2;
             for (int s = 0; s < 2; s++) {
-                RECT seg = { c.rc.right - 14 - (2 - s) * segW - (s ? 4 : 0), c.rc.top + 4,
-                             c.rc.right - 14 - (1 - s) * segW, c.rc.bottom - 4 };
+                RECT seg = { c.rc.left + 14 + s * (segW + 4), c.rc.top + 4,
+                             c.rc.left + 14 + s * (segW + 4) + segW, c.rc.bottom - 4 };
                 bool on = (*c.ival == s + 1);
                 fillR(mem, seg, on ? RGB(g_cfg.targetR, g_cfg.targetG, g_cfg.targetB) : CCardHi);
                 text(mem, seg, s ? L"RMB" : L"LMB", g_fUiB, on ? RGB(15, 15, 18) : CSub, 1);
@@ -954,7 +1005,7 @@ static void paintPanel(HWND h) {
 //  survives a restart. Live side effects: overlay/log toggles take effect at
 //  once; sample-size changes clamp MinMatches.
 // ---------------------------------------------------------------------------
-static bool g_panelIniWritable = true; // set false once a write-back fails
+// (g_panelIniWritable lives next to writeIniFile in the ini section above.)
 
 static void panelSetOverlay(bool on) {
     if (on && !g_ovl) createOverlay();
@@ -991,14 +1042,17 @@ static void panelApply(int idx) {
         mmClamped = true;
     }
     if (g_cfg.minMatches < 1) { g_cfg.minMatches = 1; mmClamped = true; }
-    // write-back
+    // write-back (coalesced: a slider drag pends one entry per key — last
+    // value wins — and the batch lands in ONE file pass on mouse-up, on the
+    // 250 ms idle timer, or at teardown, instead of a full read-modify-write
+    // per mouse-move event)
     if (g_panelIniWritable && c.sec && c.key) {
-        if (!writeIniValue(c.sec, c.key, val)) g_panelIniWritable = false;
+        pendIniWrite(c.sec, c.key, val);
         // A smaller sample box clamps MinMatches down; persist that too, or
         // the next ini reload resurrects the stale unclamped value and the
         // trigger flip-flops between panel and file states.
         if (mmClamped && c.key && !strcmp(c.key, "SampleSize"))
-            writeIniValue("Detection", "MinMatches", g_cfg.minMatches);
+            pendIniWrite("Detection", "MinMatches", g_cfg.minMatches);
     }
     // live effects
     if (c.kind == PK_TOGGLE) {
@@ -1164,7 +1218,7 @@ static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 if (x > rc.right - 8) x = rc.right - 8;
                 *fld = (x - (rc.left + 4)) * 255 / trackW;
                 static const char* ck[3] = { "TargetR", "TargetG", "TargetB" };
-                writeIniValue("Detection", ck[fh], *fld);
+                pendIniWrite("Detection", ck[fh], *fld);
                 InvalidateRect(h, nullptr, FALSE);
             }
         }
@@ -1173,6 +1227,7 @@ static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_LBUTTONUP:
         if (GetCapture() == h) ReleaseCapture();
         g_panelDrag = -1;
+        flushIniPending(); // land any coalesced writes the moment the drag ends
         return 0;
 
     case WM_KEYDOWN:
@@ -1185,8 +1240,16 @@ static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                        w != VK_LWIN && w != VK_RWIN) {
                 for (int i = 0; i < g_pn; i++) {
                     if (g_pctrl[i].kind == PK_KEY) {
+                        const int oldTrig = g_cfg.triggerVK;
                         *g_pctrl[i].ival = (int)w;
                         if (g_panelIniWritable) writeIniValue(g_pctrl[i].sec, g_pctrl[i].key, (int)w);
+                        // Keep the two hotkeys distinct (the ini documents this
+                        // invariant): if the captured key is the panel's, the
+                        // panel yields the trigger's previous key.
+                        if (g_cfg.triggerVK == g_cfg.panelVK) {
+                            g_cfg.panelVK = oldTrig;
+                            if (g_panelIniWritable) writeIniValue("Misc", "PanelVK", g_cfg.panelVK);
+                        }
                         break;
                     }
                 }
@@ -1200,7 +1263,15 @@ static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (g_panelCapture) { g_panelCapture = false; InvalidateRect(h, nullptr, FALSE); }
         return 0;
 
+    case WM_TIMER:
+        // Coalescing safety net: if a mouse-up never reaches the panel (e.g.
+        // a toggle was released outside the window), the 250 ms idle timer
+        // lands the pending writes anyway. flushIniPending disarms it.
+        if (w == 1) flushIniPending();
+        return 0;
+
     case WM_DESTROY:
+        flushIniPending(); // never lose a pending write at teardown
         g_panel = nullptr;
         return 0;
     }

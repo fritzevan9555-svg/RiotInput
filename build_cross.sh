@@ -13,18 +13,27 @@ ZIG="${ZIG:-$(command -v zig 2>/dev/null || true)}"
 if [ -z "$ZIG" ]; then
     ZIG="$PWD/.zigtool/zig"
     if [ ! -x "$ZIG" ]; then
-        echo "Zig not found — downloading portable Zig 0.14.1 ..."
-        mkdir -p .zigtool
-        OS="$(uname -s)"; ARCH="$(uname -m)"
-        case "$OS" in
-            Darwin) [ "$ARCH" = "arm64" ] && U="zig-aarch64-macos-0.14.1" || U="zig-x86_64-macos-0.14.1" ;;
-            Linux)  U="zig-x86_64-linux-0.14.1" ;;
-            *) echo "Unsupported host: $OS"; exit 1 ;;
-        esac
-        curl -sL -o ".zigtool/$U.tar.xz" "https://ziglang.org/download/0.14.1/$U.tar.xz"
-        tar xf ".zigtool/$U.tar.xz" -C .zigtool
-        ZIG="$PWD/.zigtool/$U/zig"
+        # Reuse an already-extracted portable toolchain before downloading:
+        # the tarball unpacks into .zigtool/zig-<platform>-0.14.1/, not a
+        # bare .zigtool/zig, so checking only the latter re-downloads 44 MB
+        # on every single build.
+        for cand in "$PWD"/.zigtool/zig-*-macos-*/zig "$PWD"/.zigtool/zig-*-linux-*/zig; do
+            if [ -x "$cand" ]; then ZIG="$cand"; break; fi
+        done
     fi
+fi
+if [ ! -x "$ZIG" ]; then
+    echo "Zig not found — downloading portable Zig 0.14.1 ..."
+    mkdir -p .zigtool
+    OS="$(uname -s)"; ARCH="$(uname -m)"
+    case "$OS" in
+        Darwin) [ "$ARCH" = "arm64" ] && U="zig-aarch64-macos-0.14.1" || U="zig-x86_64-macos-0.14.1" ;;
+        Linux)  U="zig-x86_64-linux-0.14.1" ;;
+        *) echo "Unsupported host: $OS"; exit 1 ;;
+    esac
+    curl -sL -o ".zigtool/$U.tar.xz" "https://ziglang.org/download/0.14.1/$U.tar.xz"
+    tar xf ".zigtool/$U.tar.xz" -C .zigtool
+    ZIG="$PWD/.zigtool/$U/zig"
 fi
 
 # GUI subsystem via linker flag (zig ignores gcc-style -mwindows).

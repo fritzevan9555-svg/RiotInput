@@ -140,7 +140,7 @@ your crosshair, and write the RGB values into the ini.
 | `ShowOverlay` | Misc | `1` = status overlay; `0` = fully headless |
 | `OverlayX/Y` | Misc | Overlay position |
 | `ShowPanel` | Misc | `1` = settings panel visible at launch; `0` = start hidden |
-| `PanelVK` | Misc | Panel show/hide hotkey (default `45` = Insert). Must differ from `TriggerVK` |
+| `PanelVK` | Misc | Panel show/hide hotkey (default `45` = Insert). Must differ from `TriggerVK` — on collision the panel yields Insert (or Home) |
 | `LogToFile` | Misc | `1` = write `RiotInput.log` |
 
 ## Full stealth mode
