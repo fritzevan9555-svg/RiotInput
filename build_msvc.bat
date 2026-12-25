@@ -1,0 +1,11 @@
+@echo off
+REM Build with MSVC. Run from an "x64 Native Tools Command Prompt for VS 2022".
+REM /SUBSYSTEM:WINDOWS  -> GUI app: no console window, double-click to run
+REM /Gy + /OPT          -> dead-code strip: smallest binary, fewest artifacts
+cl /nologo /O2 /W3 /MT /Gy src\main.cpp /Fe:RiotInput.exe /link /SUBSYSTEM:WINDOWS /OPT:REF,ICF user32.lib gdi32.lib
+if %errorlevel%==0 (
+    echo.
+    echo Build OK: RiotInput.exe  ^(double-click to run^)
+) else (
+    echo Build FAILED.
+)

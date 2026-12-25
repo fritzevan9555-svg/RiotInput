@@ -1,0 +1,10 @@
+# Build artifacts
+*.pdb
+*.obj
+*.log
+
+# Internal agent/tooling state
+.swarm/
+
+# macOS
+.DS_Store

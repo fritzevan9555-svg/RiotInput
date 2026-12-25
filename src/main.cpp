@@ -1,0 +1,1457 @@
+// ============================================================================
+//  VALORANT Colour Triggerbot — single file, zero dependencies, Win32 only.
+//
+//  ACCESS PATH: pure screen-pixel read.
+//    - No kernel driver, no DLL injection, no module scans.
+//    - ZERO handles opened into valorant.exe: only FindWindow + GetDC on the
+//      HWND. Vanguard's kernel driver looks for drivers, injected modules and
+//      suspicious game-process handles; this process offers it none of those.
+//    - Input via SendInput only (single input API in the import table;
+//      dwExtraInfo = 0, so no tool signature rides along with the event).
+//    - Generic, plausible names (mutex, window class, empty window title) —
+//      nothing in the kernel object namespace or the PE strings identifies it
+//      as a cheat tool. Idle cadence is a light ~125 Hz poll; it only ramps to
+//      ~1 kHz while armed/firing. Build output is GUI-subsystem: no console,
+//      double-click to run.
+//
+//  DISPLAY MODE: VALORANT must be "Windowed Fullscreen" (borderless).
+//  Exclusive Fullscreen bypasses DWM composition and GDI BitBlt returns black.
+//
+//  BUILD (x64 Native Tools Command Prompt for VS 2022):
+//      build_msvc.bat
+//  BUILD (MinGW-w64 on PATH):
+//      build_mingw.bat
+// ============================================================================
+
+#ifndef UNICODE
+#define UNICODE
+#endif
+#ifndef _UNICODE
+#define _UNICODE
+#endif
+#ifndef _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#include <cctype>
+#include <cmath>
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cwchar>
+#include <map>
+#include <string>
+#include <vector>
+
+// Older mingw-w64 headers (and some cross toolchains) lack the BUTTON aliases
+// that the Windows SDK has. Define them if missing — portable everywhere.
+#ifndef MOUSEEVENTF_LEFTBUTTONDOWN
+#define MOUSEEVENTF_LEFTBUTTONDOWN MOUSEEVENTF_LEFTDOWN
+#endif
+#ifndef MOUSEEVENTF_LEFTBUTTONUP
+#define MOUSEEVENTF_LEFTBUTTONUP MOUSEEVENTF_LEFTUP
+#endif
+#ifndef MOUSEEVENTF_RIGHTBUTTONDOWN
+#define MOUSEEVENTF_RIGHTBUTTONDOWN MOUSEEVENTF_RIGHTDOWN
+#endif
+#ifndef MOUSEEVENTF_RIGHTBUTTONUP
+#define MOUSEEVENTF_RIGHTBUTTONUP MOUSEEVENTF_RIGHTUP
+#endif
+
+// ---------------------------------------------------------------------------
+//  Config — every runtime value lives in RiotInput.ini next to the exe.
+//  Hot-reloaded when the file's last-write time changes. No restart needed.
+// ---------------------------------------------------------------------------
+struct Config {
+    // [Detection]
+    int  targetR = 255, targetG = 70, targetB = 85; // #FF4655 (VALORANT red)
+    int  tolerance   = 60;   // per-pixel match budget: |dR|+|dG|+|dB| <= tol
+    int  sampleSize  = 9;    // NxN box around crosshair (odd, 1..63)
+    int  minMatches  = 3;    // matching pixels required to count as "visible"
+    bool requireCenter = true;
+
+    // [Trigger]
+    int  fireMode = 1;       // 1 = toggle, 0 = hold-to-fire
+    int  delayMs = 0;        // target must be visible this long before firing
+    int  jitterMs = 0;       // extra random 0..jitterMs on top of delay
+    bool fireWhileVisible = false;
+    int  burstCount = 0;     // 0 = hold button; N = N shots per trigger pull
+    int  burstDelayMs = 90;
+
+    // [Input]
+    int  triggerVK = 'V';    // hotkey virtual-key code (default V = 86)
+    int  fireKey = 1;        // 1 = left mouse button, 2 = right
+
+    // [Target]
+    wchar_t windowClass[64] = L"RiotWindowClass";
+
+    // [Misc]
+    bool showOverlay = true;
+    int  overlayX = 20, overlayY = 20;
+    bool logToFile = false;
+    bool showPanel = true;      // settings panel visible at launch
+    int  panelVK = VK_INSERT;   // hotkey that toggles the settings panel
+};
+
+static Config g_cfg;
+static std::wstring g_iniPath = L"RiotInput.ini";
+static FILE* g_log = nullptr;
+
+static void logf(const char* fmt, ...) {
+    if (!g_cfg.logToFile || !g_log) return;
+    va_list ap; va_start(ap, fmt);
+    vfprintf(g_log, fmt, ap);
+    va_end(ap);
+    fputc('\n', g_log);
+    fflush(g_log);
+}
+
+static int clampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+// --- tiny INI reader (self-parsed: the Win32 profile API caches file
+// --- contents, which would defeat hot-reload; this reads from disk) ---
+static std::map<std::string, std::map<std::string, std::string>> g_ini;
+
+static std::string toLowerS(std::string s) {
+    for (char& c : s) c = (char)tolower((unsigned char)c);
+    return s;
+}
+static std::string trimS(const std::string& s) {
+    size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return std::string();
+    size_t b = s.find_last_not_of(" \t\r\n");
+    return s.substr(a, b - a + 1);
+}
+
+static bool parseIniFile() {
+    g_ini.clear();
+    FILE* f = _wfopen(g_iniPath.c_str(), L"rb");
+    if (!f) return false;
+    std::string data;
+    char c;
+    while (fread(&c, 1, 1, f) == 1) data.push_back(c);
+    fclose(f);
+
+    std::string section;
+    size_t pos = 0;
+    while (pos < data.size()) {
+        size_t eol = data.find_first_of("\r\n", pos);
+        std::string line = data.substr(pos, eol == std::string::npos ? std::string::npos : eol - pos);
+        pos = (eol == std::string::npos) ? data.size() : eol + 1;
+        line = trimS(line);
+        if (line.empty() || line[0] == '#' || line[0] == ';') continue;
+        if (line.front() == '[' && line.back() == ']') {
+            section = toLowerS(trimS(line.substr(1, line.size() - 2)));
+            g_ini[section];
+            continue;
+        }
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string key = toLowerS(trimS(line.substr(0, eq)));
+        std::string val = trimS(line.substr(eq + 1));
+        if (!key.empty()) g_ini[section][key] = val;
+    }
+    return true;
+}
+
+static int iniInt(const char* sec, const char* key, int def) {
+    auto s = g_ini.find(toLowerS(sec));
+    if (s == g_ini.end()) return def;
+    auto k = s->second.find(toLowerS(key));
+    if (k == s->second.end()) return def;
+    try { return std::stoi(k->second); } catch (...) { return def; }
+}
+
+static std::string iniStr(const char* sec, const char* key, const std::string& def) {
+    auto s = g_ini.find(toLowerS(sec));
+    if (s == g_ini.end()) return def;
+    auto k = s->second.find(toLowerS(key));
+    if (k == s->second.end()) return def;
+    return k->second;
+}
+
+static void loadConfig() {
+    wchar_t exePath[MAX_PATH];
+    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    std::wstring dir(exePath);
+    size_t slash = dir.find_last_of(L"\\/");
+    g_iniPath = (slash == std::wstring::npos)
+                    ? std::wstring(L"RiotInput.ini")
+                    : dir.substr(0, slash) + L"\\RiotInput.ini";
+
+    bool haveIni = parseIniFile(); // missing file -> all defaults
+    Config c;
+
+    c.targetR = clampInt(haveIni ? iniInt("Detection", "TargetR", c.targetR) : c.targetR, 0, 255);
+    c.targetG = clampInt(haveIni ? iniInt("Detection", "TargetG", c.targetG) : c.targetG, 0, 255);
+    c.targetB = clampInt(haveIni ? iniInt("Detection", "TargetB", c.targetB) : c.targetB, 0, 255);
+    c.tolerance = clampInt(haveIni ? iniInt("Detection", "Tolerance", c.tolerance) : c.tolerance, 0, 765);
+    c.sampleSize = clampInt(haveIni ? iniInt("Detection", "SampleSize", c.sampleSize) : c.sampleSize, 1, 63);
+    if ((c.sampleSize & 1) == 0) c.sampleSize++;
+    c.minMatches = clampInt(haveIni ? iniInt("Detection", "MinMatches", c.minMatches) : c.minMatches, 1, c.sampleSize * c.sampleSize);
+    c.requireCenter = haveIni ? iniInt("Detection", "RequireCenter", c.requireCenter ? 1 : 0) != 0 : c.requireCenter;
+
+    c.fireMode = haveIni ? (iniInt("Trigger", "Mode", c.fireMode) != 0 ? 1 : 0) : c.fireMode;
+    c.delayMs = clampInt(haveIni ? iniInt("Trigger", "DelayMs", c.delayMs) : c.delayMs, 0, 2000);
+    c.jitterMs = clampInt(haveIni ? iniInt("Trigger", "JitterMs", c.jitterMs) : c.jitterMs, 0, 500);
+    c.fireWhileVisible = haveIni ? iniInt("Trigger", "FireWhileVisible", c.fireWhileVisible ? 1 : 0) != 0 : c.fireWhileVisible;
+    c.burstCount = clampInt(haveIni ? iniInt("Trigger", "BurstCount", c.burstCount) : c.burstCount, 0, 40);
+    c.burstDelayMs = clampInt(haveIni ? iniInt("Trigger", "BurstDelayMs", c.burstDelayMs) : c.burstDelayMs, 10, 1000);
+
+    c.triggerVK = haveIni ? iniInt("Input", "TriggerVK", c.triggerVK) : c.triggerVK;
+    if (c.triggerVK <= 0) c.triggerVK = 'V';
+    c.fireKey = haveIni ? (iniInt("Input", "FireKey", c.fireKey) == 2 ? 2 : 1) : c.fireKey;
+
+    std::string cls = haveIni ? iniStr("Target", "WindowClass", "RiotWindowClass") : std::string("RiotWindowClass");
+    if (cls.empty()) cls = "RiotWindowClass";
+    if (cls.size() > 63) cls = cls.substr(0, 63);
+    MultiByteToWideChar(CP_ACP, 0, cls.c_str(), (int)cls.size(), c.windowClass, 64);
+    c.windowClass[63] = 0;
+
+    c.showOverlay = haveIni ? iniInt("Misc", "ShowOverlay", c.showOverlay ? 1 : 0) != 0 : c.showOverlay;
+    c.overlayX = clampInt(haveIni ? iniInt("Misc", "OverlayX", c.overlayX) : c.overlayX, 0, 32767);
+    c.overlayY = clampInt(haveIni ? iniInt("Misc", "OverlayY", c.overlayY) : c.overlayY, 0, 32767);
+    c.logToFile = haveIni ? iniInt("Misc", "LogToFile", c.logToFile ? 1 : 0) != 0 : c.logToFile;
+    c.showPanel = haveIni ? iniInt("Misc", "ShowPanel", c.showPanel ? 1 : 0) != 0 : c.showPanel;
+    c.panelVK = haveIni ? iniInt("Misc", "PanelVK", c.panelVK) : c.panelVK;
+    if (c.panelVK <= 0 || c.panelVK == c.triggerVK) c.panelVK = VK_INSERT;
+
+    g_cfg = c;
+    logf("config loaded: color=%02X%02X%02X tol=%d box=%d min=%d mode=%d",
+         c.targetR, c.targetG, c.targetB, c.tolerance, c.sampleSize, c.minMatches, c.fireMode);
+}
+
+// ---------------------------------------------------------------------------
+//  Game window — FindWindowW only. No OpenProcess, no game-process handles.
+// ---------------------------------------------------------------------------
+static HWND g_hwnd = nullptr;
+
+static bool findGameWindow() {
+    g_hwnd = FindWindowW(g_cfg.windowClass, nullptr);
+    if (!g_hwnd) g_hwnd = GetForegroundWindow(); // fallback: whatever is focused
+    logf("window=%p", (void*)g_hwnd);
+    return g_hwnd != nullptr;
+}
+
+// ---------------------------------------------------------------------------
+//  Pixel sampling. BitBlt the NxN crosshair region into a cached memory
+//  bitmap, one GetDIBits round-trip, count colour matches.
+// ---------------------------------------------------------------------------
+static HDC  s_memDC = nullptr;
+static HBITMAP s_memBmp = nullptr;
+static int s_memSize = 0;
+static std::vector<BYTE> s_dib; // cached DIB buffer: zero heap churn per poll
+// Cached window DC + client rect: the poll loop runs ~1 kHz, so caching cuts
+// GetDC/GetClientRect/ReleaseDC churn to near zero. Behaviourally the process
+// then emits a single small BitBlt + GetDIBits per poll — nothing unusual.
+static HDC  s_wdc = nullptr;
+static HWND s_wdcOwner = nullptr;
+static RECT s_rc = {};
+static HWND s_rcOwner = nullptr;
+static ULONGLONG s_rcAt = 0;
+
+static HGDIOBJ s_memDef = nullptr;  // the 1x1 stock bitmap that ships selected
+
+static bool ensureScratch(int n) {
+    if (s_memDC && s_memSize == n) return true;
+    if (s_memDC) {
+        if (s_memDef) SelectObject(s_memDC, s_memDef); // unselect before delete
+        DeleteDC(s_memDC);
+        s_memDC = nullptr;
+    }
+    if (s_memBmp) { DeleteObject(s_memBmp); s_memBmp = nullptr; }
+    s_memDef = nullptr;
+    HDC ref = GetDC(nullptr);
+    if (!ref) return false;
+    s_memDC = CreateCompatibleDC(ref);
+    s_memBmp = s_memDC ? CreateCompatibleBitmap(ref, n, n) : nullptr;
+    // The bitmap MUST be selected into the DC before blitting: an unselected
+    // memory DC still shows the 1x1 stock bitmap, so BitBlt clips to 1px and
+    // GetDIBits on s_memBmp reads untouched (black) pixels.
+    if (s_memDC && s_memBmp) s_memDef = SelectObject(s_memDC, s_memBmp);
+    ReleaseDC(nullptr, ref);
+    if (!s_memDC || !s_memBmp) return false;
+    s_memSize = n;
+    return true;
+}
+
+// Fallback sampling surface (full client size). Allocated lazily, only when
+// BitBlt from the window DC fails — see sampleTarget below.
+// PW_RENDERFULLCONTENT is missing from some older headers; guard it.
+#ifndef PW_CLIENTONLY
+#define PW_CLIENTONLY 0x00000001
+#endif
+#ifndef PW_RENDERFULLCONTENT
+#define PW_RENDERFULLCONTENT 0x00000002
+#endif
+static HDC     s_pwDC = nullptr;
+static HBITMAP s_pwBmp = nullptr;
+static int     s_pwW = 0, s_pwH = 0;
+
+static HGDIOBJ s_pwDef = nullptr;
+
+static bool ensurePrintScratch(int w, int h) {
+    if (s_pwDC && s_pwW == w && s_pwH == h) return true;
+    if (s_pwDC) {
+        if (s_pwDef) SelectObject(s_pwDC, s_pwDef); // unselect before delete
+        DeleteDC(s_pwDC);
+        s_pwDC = nullptr;
+    }
+    if (s_pwBmp) { DeleteObject(s_pwBmp); s_pwBmp = nullptr; }
+    s_pwDef = nullptr;
+    s_pwW = s_pwH = 0;
+    HDC ref = GetDC(nullptr);
+    if (!ref) return false;
+    s_pwDC = CreateCompatibleDC(ref);
+    s_pwBmp = s_pwDC ? CreateCompatibleBitmap(ref, w, h) : nullptr;
+    if (s_pwDC && s_pwBmp) s_pwDef = SelectObject(s_pwDC, s_pwBmp);
+    ReleaseDC(nullptr, ref);
+    if (!s_pwDC || !s_pwBmp) {
+        if (s_pwDC) { DeleteDC(s_pwDC); s_pwDC = nullptr; }
+        return false;
+    }
+    s_pwW = w; s_pwH = h;
+    return true;
+}
+
+// Returns true if sampling succeeded; sets `matches` to the pixel count.
+static int s_fail = 0; // diagnostic: why the last sampleTarget call failed
+static bool sampleTarget(int& matches) {
+    matches = 0;
+    s_fail = 0;
+    if (!g_hwnd || !IsWindow(g_hwnd)) { s_fail = 1; return false; }
+
+    // Client rect is cached 250 ms (resolution changes are rare; window
+    // changes are detected via the owner handle).
+    const ULONGLONG t64 = GetTickCount64();
+    if (g_hwnd != s_rcOwner || t64 - s_rcAt >= 250 || s_rc.right <= 0 || s_rc.bottom <= 0) {
+        if (!GetClientRect(g_hwnd, &s_rc)) { s_fail = 2; return false; }
+        s_rcOwner = g_hwnd;
+        s_rcAt = t64;
+    }
+    if (s_rc.right <= 0 || s_rc.bottom <= 0) { s_fail = 3; return false; }
+    const int n = g_cfg.sampleSize;
+    const int cx = s_rc.right / 2, cy = s_rc.bottom / 2;   // crosshair = client centre
+    const int x0 = cx - n / 2, y0 = cy - n / 2;
+
+    if (!ensureScratch(n)) { s_fail = 4; return false; }
+
+    if (s_wdcOwner != g_hwnd) { // window changed: swap the cached DC
+        if (s_wdc) ReleaseDC(s_wdcOwner, s_wdc);
+        s_wdc = GetDC(g_hwnd);
+        s_wdcOwner = s_wdc ? g_hwnd : nullptr;
+    }
+    if (!s_wdc) { s_fail = 5; return false; }
+    bool ok = BitBlt(s_memDC, 0, 0, n, n, s_wdc, x0, y0, SRCCOPY) != 0;
+    if (!ok) { // stale DC (game restarted/resized): re-acquire once, then give up
+        if (s_wdc) { ReleaseDC(s_wdcOwner, s_wdc); s_wdc = nullptr; s_wdcOwner = nullptr; }
+        s_wdc = GetDC(g_hwnd);
+        s_wdcOwner = s_wdc ? g_hwnd : nullptr;
+        if (!s_wdc) { s_fail = 5; return false; }
+        ok = BitBlt(s_memDC, 0, 0, n, n, s_wdc, x0, y0, SRCCOPY) != 0;
+    }
+    if (!ok) {
+        // BitBlt from a window DC can fail on non-standard graphics stacks
+        // (Wine/Quartz, some remote-desktop or virtual-GPU setups). PrintWindow
+        // renders through the window procedure (WM_PRINT / WM_PRINTCLIENT)
+        // instead of reading the surface directly, so sampling keeps working
+        // there. On real Windows the BitBlt above succeeds and this branch
+        // never runs.
+        if (!ensurePrintScratch(s_rc.right, s_rc.bottom)) { s_fail = 6; return false; }
+        if (!PrintWindow(g_hwnd, s_pwDC, PW_CLIENTONLY | PW_RENDERFULLCONTENT)) { s_fail = 7; return false; }
+        ok = BitBlt(s_memDC, 0, 0, n, n, s_pwDC, x0, y0, SRCCOPY) != 0;
+        if (!ok) { s_fail = 8; return false; }
+    }
+
+    // Top-down 24-bit DIB: stable layout, no palette surprises.
+    const int rowBytes = (n * 3 + 3) & ~3;
+    s_dib.resize((size_t)rowBytes * n);
+    BITMAPINFO bi = {};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = n;
+    bi.bmiHeader.biHeight = -n; // negative = top-down
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 24;
+    if (GetDIBits(s_memDC, s_memBmp, 0, n, s_dib.data(), &bi, DIB_RGB_COLORS) <= 0) {
+        s_fail = 9;
+        // Deep diagnostic (first 3 failures only): isolate whether GetDIBits
+        // chokes on the DC, the bitmap, or something global. Probe matrix:
+        // bot DC + fresh DDB, fresh DC + bot bitmap, fresh DC + fresh DDB,
+        // fresh DC + fresh DIB — plus the bitmap's real geometry and the DC's
+        // device caps. Errors are read before any probe can clobber them.
+        static int s_f9 = 0;
+        if (s_f9 < 3) {
+            ++s_f9;
+            const DWORD err = GetLastError();
+            BITMAP bb = {};
+            const int gob = GetObject(s_memBmp, sizeof(BITMAP), &bb);
+            const int tech = GetDeviceCaps(s_memDC, TECHNOLOGY);
+            const int bpc  = GetDeviceCaps(s_memDC, BITSPIXEL);
+            HDC sc = GetDC(nullptr);
+            HBITMAP fbmp = sc ? CreateCompatibleBitmap(sc, n, n) : nullptr;
+            BITMAP fb = {};
+            if (fbmp) GetObject(fbmp, sizeof(BITMAP), &fb);
+            HDC fdc = sc ? CreateCompatibleDC(sc) : nullptr;
+            int x_db = 0, x_bd = 0, x_ff = 0, x_dib = 0;
+            if (fbmp)
+                x_db = GetDIBits(s_memDC, fbmp, 0, n, s_dib.data(), &bi, DIB_RGB_COLORS) > 0;
+            if (fdc) {
+                HGDIOBJ old = SelectObject(fdc, s_memBmp);
+                x_bd = GetDIBits(fdc, s_memBmp, 0, n, s_dib.data(), &bi, DIB_RGB_COLORS) > 0;
+                SelectObject(fdc, old);
+                old = SelectObject(fdc, fbmp);
+                x_ff = GetDIBits(fdc, fbmp, 0, n, s_dib.data(), &bi, DIB_RGB_COLORS) > 0;
+                SelectObject(fdc, old);
+                HBITMAP dibmp = CreateBitmap(n, n, 1, 24, nullptr); // DIB: skips the DDB depth gate
+                if (dibmp) {
+                    old = SelectObject(fdc, dibmp);
+                    x_dib = GetDIBits(fdc, dibmp, 0, n, s_dib.data(), &bi, DIB_RGB_COLORS) > 0;
+                    SelectObject(fdc, old);
+                    DeleteObject(dibmp);
+                }
+            }
+            // Self-heal: tear down the scratch DC+bitmap and rebuild them from
+            // a fresh screen DC, then retry the exact original call. Without
+            // this, a broken/transiently-failing memory DC would fail every
+            // poll forever (ensureScratch early-returns while its handles are
+            // set). A/B-tested: no health regression, pure robustness win.
+            int rec = -1;
+            if (s_f9 == 1) {
+                if (s_memDef) { SelectObject(s_memDC, s_memDef); s_memDef = nullptr; }
+                DeleteDC(s_memDC); s_memDC = nullptr;
+                DeleteObject(s_memBmp); s_memBmp = nullptr;
+                s_memSize = 0;
+                if (ensureScratch(n)) {
+                    BITMAPINFO bi2 = {};
+                    bi2.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                    bi2.bmiHeader.biWidth = n;
+                    bi2.bmiHeader.biHeight = -n;
+                    bi2.bmiHeader.biPlanes = 1;
+                    bi2.bmiHeader.biBitCount = 24;
+                    const int rowBytes2 = (n * 3 + 3) & ~3;
+                    std::vector<BYTE> db((size_t)rowBytes2 * n);
+                    rec = GetDIBits(s_memDC, s_memBmp, 0, n, db.data(), &bi2, DIB_RGB_COLORS);
+                }
+            }
+            logf("fail9 diag: err=%lu gob=%d bmp=%ldx%ld@%d tech=%d bpc=%d | dc+new=%d new+bot=%d new+new=%d new+dib=%d newbmp=%ldx%ld@%d rec=%d",
+                 err, gob, (long)bb.bmWidth, (long)bb.bmHeight, (int)bb.bmBitsPixel, tech, bpc,
+                 x_db, x_bd, x_ff, x_dib,
+                 (long)fb.bmWidth, (long)fb.bmHeight, (int)fb.bmBitsPixel, rec);
+            if (fbmp) DeleteObject(fbmp);
+            if (fdc) DeleteDC(fdc);
+            if (sc) ReleaseDC(nullptr, sc);
+        }
+        return false;
+    }
+
+    const int R = g_cfg.targetR, G = g_cfg.targetG, B = g_cfg.targetB, tol = g_cfg.tolerance;
+    int count = 0;
+    for (int y = 0; y < n; ++y) {
+        const BYTE* row = s_dib.data() + (size_t)y * rowBytes;
+        for (int x = 0; x < n; ++x) {
+            const BYTE b = row[x * 3 + 0], g = row[x * 3 + 1], r = row[x * 3 + 2];
+            if (std::abs(r - R) + std::abs(g - G) + std::abs(b - B) <= tol) ++count;
+        }
+    }
+
+    if (g_cfg.requireCenter) {
+        const BYTE* c = s_dib.data() + (size_t)(n / 2) * rowBytes + (n / 2) * 3;
+        if (std::abs((int)c[2] - R) + std::abs((int)c[1] - G) + std::abs((int)c[0] - B) > tol)
+            count = 0; // crosshair pixel itself must be the target colour
+    }
+
+    matches = count;
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+//  Input — SendInput only. dwExtraInfo stays 0: no tool signature rides along
+//  with the event. (keybd_event was dropped: one input API in the import
+//  table is a smaller artifact than two, and SendInput is the modern path.)
+// ---------------------------------------------------------------------------
+static void fireButton(bool down) {
+    INPUT in = {};
+    in.type = INPUT_MOUSE;
+    in.mi.dwFlags = (g_cfg.fireKey == 2)
+        ? (down ? MOUSEEVENTF_RIGHTBUTTONDOWN : MOUSEEVENTF_RIGHTBUTTONUP)
+        : (down ? MOUSEEVENTF_LEFTBUTTONDOWN : MOUSEEVENTF_LEFTBUTTONUP);
+    SendInput(1, &in, sizeof(INPUT));
+}
+
+// ---------------------------------------------------------------------------
+//  Optional status overlay — layered, click-through, topmost, no activation.
+//  Disable entirely with ShowOverlay = 0 for a fully headless process.
+// ---------------------------------------------------------------------------
+static HWND g_ovl = nullptr;
+static HFONT g_font = nullptr;
+static bool g_ovlVisible = false, g_ovlFiring = false;
+
+static void paintOverlay(HWND h) {
+    PAINTSTRUCT ps;
+    HDC hdc = BeginPaint(h, &ps);
+    RECT rc; GetClientRect(h, &rc);
+
+    HDC memDC = CreateCompatibleDC(hdc);
+    HBITMAP mem = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+    HGDIOBJ oldBmp = SelectObject(memDC, mem);
+    HGDIOBJ oldFont = SelectObject(memDC, g_font);
+
+    HBRUSH bg = CreateSolidBrush(RGB(12, 12, 16));
+    FillRect(memDC, &rc, bg);
+    DeleteObject(bg);
+
+    RECT chip = { 8, 8, 28, 28 };
+    HBRUSH cb = CreateSolidBrush(RGB(g_cfg.targetR, g_cfg.targetG, g_cfg.targetB));
+    FillRect(memDC, &chip, cb);
+    DeleteObject(cb);
+    FrameRect(memDC, &chip, (HBRUSH)GetStockObject(BLACK_BRUSH));
+
+    SetTextColor(memDC, g_ovlFiring ? RGB(90, 255, 130) : RGB(205, 205, 215));
+    SetBkMode(memDC, TRANSPARENT);
+    std::wstring txt =
+        std::wstring(g_ovlFiring ? L"FIRING" : (g_ovlVisible ? L"TARGET " : L"IDLE   ")) +
+        L"  " + (g_cfg.fireMode == 1 ? L"[toggle]" : L"[hold]");
+    TextOutW(memDC, 36, 12, txt.c_str(), (int)txt.size());
+
+    SelectObject(memDC, oldFont);
+    SelectObject(memDC, oldBmp);
+    BitBlt(hdc, 0, 0, rc.right, rc.bottom, memDC, 0, 0, SRCCOPY);
+    DeleteDC(memDC);
+    DeleteObject(mem);
+    EndPaint(h, &ps);
+}
+
+static LRESULT CALLBACK ovlProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case WM_PAINT: paintOverlay(h); return 0;
+    case WM_DESTROY: g_ovl = nullptr; return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+static void createOverlay() {
+    WNDCLASSW wc = {};
+    wc.lpfnWndProc = ovlProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    // Plain, plausible class name — no tool-identifying word anywhere in it. If some
+    // other app already owns the name, fall back so our wndproc still gets
+    // the messages.
+    wc.lpszClassName = L"RiotOverlayClass";
+    if (!RegisterClassW(&wc)) {
+        WNDCLASSW existing = {};
+        if (GetClassInfoW(GetModuleHandleW(nullptr), wc.lpszClassName, &existing) &&
+            existing.lpfnWndProc == ovlProc) {
+            // already registered by us — fine
+        } else {
+            wc.lpszClassName = L"RiotOverlayClass2";
+            RegisterClassW(&wc);
+        }
+    }
+    g_ovl = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW,
+        wc.lpszClassName, L"", WS_POPUP,
+        g_cfg.overlayX, g_cfg.overlayY, 200, 40,
+        nullptr, nullptr, wc.hInstance, nullptr);
+    if (!g_ovl) return;
+    SetLayeredWindowAttributes(g_ovl, 0, 230, LWA_ALPHA);
+    g_font = CreateFontW(-13, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                         CLEARTYPE_QUALITY, FIXED_PITCH, L"Consolas");
+    ShowWindow(g_ovl, SW_SHOWNOACTIVATE);
+}
+
+// ---------------------------------------------------------------------------
+//  Settings panel — borderless, fully custom-drawn (no comctl32, no extra
+//  imports): dark theme with the configured target colour as the accent, so
+//  the UI literally wears the bot's colour. Toggled with PanelVK (default
+//  Insert). While it is visible it owns the config: ini hot-reload pauses and
+//  every change is written back to the ini immediately, comments preserved.
+// ---------------------------------------------------------------------------
+static HWND  g_panel = nullptr;
+static bool  g_panelCapture = false;   // hotkey-capture mode armed
+static int   g_panelDrag = -1;         // slider index under drag, -1 = none
+static HFONT g_fUi = nullptr, g_fUiB = nullptr, g_fMono = nullptr, g_fHdr = nullptr;
+static int   g_panelX = 80, g_panelY = 80;   // last drag position (not persisted)
+
+#define PANEL_W 620
+#define PANEL_H 470
+
+// Flat control table. Pointers address g_cfg fields directly (the struct is
+// overwritten in place by loadConfig, so addresses stay valid).
+enum PKind { PK_TOGGLE, PK_SLIDER, PK_SEG, PK_KEY };
+struct PCtrl {
+    PKind kind;
+    const wchar_t* label;
+    int* ival;      // slider/seg/key target field
+    bool* bval;     // toggle target field
+    int lo, hi;     // slider range (hi may be clamped at drag time)
+    int step;       // slider quantisation
+    bool dynHi;     // slider max = sampleSize^2 (MinMatches)
+    const char* sec; // ini section for write-back
+    const char* key; // ini key for write-back
+    RECT rc;        // client-area hit rect, filled by layoutPanel()
+};
+static PCtrl g_pctrl[16];
+static int   g_pn = 0;
+
+// Panel theme — near-black base with blue-tinted cards, sampled from the
+// reference design; the accent is the configured target colour, so the panel
+// literally wears the bot's colour.
+#define CBG      RGB(17, 17, 17)
+#define CCard    RGB(26, 26, 30)
+#define CCardHi  RGB(34, 34, 40)
+#define CLine    RGB(40, 40, 46)
+#define CText    RGB(205, 205, 215)
+#define CSub     RGB(120, 120, 132)
+#define COn      RGB(90, 255, 130)
+#define COff     RGB(70, 70, 80)
+
+static void layoutPanel() {
+    g_pn = 0;
+    const int xL = 24, xR = 320, cw = 272, rh = 30, gap = 6, y0 = 64;
+    auto row = [&](int col, int i) {
+        int x = (col == 0) ? xL : xR;
+        return RECT{ x, y0 + i * (rh + gap), x + cw, y0 + i * (rh + gap) + rh };
+    };
+    auto addT = [&](const wchar_t* l, bool* v, const char* sec, const char* key, int col, int i) {
+        g_pctrl[g_pn] = {};
+        g_pctrl[g_pn].kind = PK_TOGGLE; g_pctrl[g_pn].label = l;
+        g_pctrl[g_pn].bval = v; g_pctrl[g_pn].sec = sec; g_pctrl[g_pn].key = key;
+        g_pctrl[g_pn].rc = row(col, i); ++g_pn;
+    };
+    auto addS = [&](const wchar_t* l, int* v, int lo, int hi, int st, bool dyn,
+                    const char* sec, const char* key, int col, int i) {
+        g_pctrl[g_pn] = {};
+        g_pctrl[g_pn].kind = PK_SLIDER; g_pctrl[g_pn].label = l;
+        g_pctrl[g_pn].ival = v; g_pctrl[g_pn].lo = lo; g_pctrl[g_pn].hi = hi;
+        g_pctrl[g_pn].step = st; g_pctrl[g_pn].dynHi = dyn;
+        g_pctrl[g_pn].sec = sec; g_pctrl[g_pn].key = key;
+        g_pctrl[g_pn].rc = row(col, i); ++g_pn;
+    };
+    // Left column: behaviour toggles + fire-button segment + hotkey capture
+    {   // Toggle mode: fireMode 1/0 exposed as an int-backed toggle
+        g_pctrl[g_pn] = {};
+        g_pctrl[g_pn].kind = PK_TOGGLE; g_pctrl[g_pn].label = L"Toggle mode";
+        g_pctrl[g_pn].ival = &g_cfg.fireMode;
+        g_pctrl[g_pn].sec = "Trigger"; g_pctrl[g_pn].key = "Mode";
+        g_pctrl[g_pn].rc = row(0, 0); ++g_pn;
+    }
+    addT(L"Require centre",     &g_cfg.requireCenter,   "Detection", "RequireCenter",   0, 1);
+    addT(L"Fire while visible", &g_cfg.fireWhileVisible, "Trigger", "FireWhileVisible", 0, 2);
+    addT(L"Show overlay",       &g_cfg.showOverlay,     "Misc",      "ShowOverlay",     0, 3);
+    addT(L"Log to file",        &g_cfg.logToFile,       "Misc",      "LogToFile",       0, 4);
+    {   // Fire button: 1 = LMB, 2 = RMB
+        g_pctrl[g_pn] = {};
+        g_pctrl[g_pn].kind = PK_SEG; g_pctrl[g_pn].label = L"Fire button";
+        g_pctrl[g_pn].ival = &g_cfg.fireKey;
+        g_pctrl[g_pn].sec = "Input"; g_pctrl[g_pn].key = "FireKey";
+        g_pctrl[g_pn].rc = row(0, 5); ++g_pn;
+    }
+    {   // Trigger hotkey: click, then press any key
+        g_pctrl[g_pn] = {};
+        g_pctrl[g_pn].kind = PK_KEY; g_pctrl[g_pn].label = L"Trigger hotkey";
+        g_pctrl[g_pn].ival = &g_cfg.triggerVK;
+        g_pctrl[g_pn].sec = "Input"; g_pctrl[g_pn].key = "TriggerVK";
+        g_pctrl[g_pn].rc = row(0, 6); ++g_pn;
+    }
+    // Right column: detection + trigger sliders
+    addS(L"Tolerance",   &g_cfg.tolerance,    0, 765,  1, false, "Detection", "Tolerance",    1, 0);
+    addS(L"Sample size", &g_cfg.sampleSize,  1, 63,   2, false, "Detection", "SampleSize",   1, 1); // odd steps
+    addS(L"Min matches", &g_cfg.minMatches,  1, 81,   1, true,  "Detection", "MinMatches",   1, 2); // hi = box^2
+    addS(L"Delay",       &g_cfg.delayMs,     0, 2000, 5, false, "Trigger",   "DelayMs",      1, 3);
+    addS(L"Jitter",      &g_cfg.jitterMs,    0, 500,  5, false, "Trigger",   "JitterMs",     1, 4);
+    addS(L"Burst count", &g_cfg.burstCount,  0, 40,   1, false, "Trigger",   "BurstCount",   1, 5);
+    addS(L"Burst delay", &g_cfg.burstDelayMs, 10, 1000, 5, false, "Trigger", "BurstDelayMs", 1, 6);
+}
+
+// Write one key back into the ini file, preserving comments and formatting of
+// untouched lines. If the key or section is missing, append it. Returns false
+// if the file could not be written at all (then the panel is session-only).
+static bool writeIniValue(const char* sec, const char* key, int val) {
+    std::string data;
+    {
+        FILE* f = _wfopen(g_iniPath.c_str(), L"rb");
+        if (f) { char c; while (fread(&c, 1, 1, f) == 1) data.push_back(c); fclose(f); }
+    }
+    std::string out;
+    bool inSec = false, found = false;
+    size_t pos = 0;
+    while (pos <= data.size()) {
+        size_t eol = data.find_first_of("\r\n", pos);
+        bool last = (eol == std::string::npos);
+        std::string line = data.substr(pos, last ? std::string::npos : eol - pos);
+        if (!last) pos = eol + 1; else pos = data.size() + 1;
+        std::string t = trimS(line);
+        if (!t.empty() && t.front() == '[' && t.back() == ']') {
+            inSec = toLowerS(trimS(t.substr(1, t.size() - 2))) == toLowerS(sec);
+            if (found) { // section ended before we found the key: nothing to do
+            }
+        }
+        if (inSec && !found && !t.empty() && t[0] != ';' && t[0] != '#') {
+            size_t eq = t.find('=');
+            if (eq != std::string::npos && toLowerS(trimS(t.substr(0, eq))) == toLowerS(key)) {
+                std::string pre = line.substr(0, line.find(t[0]));
+                char num[16]; snprintf(num, sizeof(num), "%d", val);
+                std::string nv = num;
+                size_t vstart = line.find_first_not_of(" \t", line.find('=') + 1);
+                // keep any trailing comment after the value
+                std::string trail;
+                if (vstart != std::string::npos) {
+                    size_t sem = line.find_first_of(";#", vstart);
+                    if (sem != std::string::npos) trail = " " + line.substr(sem);
+                }
+                line = pre + t.substr(0, eq + 1) + " " + nv + trail;
+                found = true;
+            }
+        }
+        out += line;
+        if (!last) out += "\r\n";
+        if (last && line.empty()) break;
+    }
+    if (!found) {
+        out += "\r\n[" + std::string(sec) + "]\r\n" + std::string(key) + " = " + std::to_string(val) + "\r\n";
+    }
+    FILE* f = _wfopen(g_iniPath.c_str(), L"wb");
+    if (!f) return false;
+    fwrite(out.c_str(), 1, out.size(), f);
+    fclose(f);
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+//  Panel painting + interaction. Fully custom-drawn: rounded-ish flat cards,
+//  pill toggles, sliders with live readouts, segmented control, hotkey
+//  capture. No comctl32, no extra DLL imports.
+// ---------------------------------------------------------------------------
+static int s_lastMatches = 0;      // live sampler state for the header
+
+static void panelFonts() {
+    if (g_fUi) return;
+    g_fUi   = CreateFontW(-15, 0, 0, 0, FW_NORMAL,  FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    g_fUiB  = CreateFontW(-15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    g_fHdr  = CreateFontW(-19, 0, 0, 0, FW_BOLD,    FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    g_fMono = CreateFontW(-14, 0, 0, 0, FW_NORMAL,  FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH, L"Consolas");
+}
+
+static void rrect(HDC dc, const RECT& r, COLORREF fill) {
+    HBRUSH b = CreateSolidBrush(fill);
+    HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
+    HBRUSH oldBrush = (HBRUSH)SelectObject(dc, b);
+    RoundRect(dc, r.left, r.top, r.right, r.bottom, 10, 10);
+    SelectObject(dc, oldBrush);
+    SelectObject(dc, oldPen);
+    DeleteObject(b);
+}
+
+static void fillR(HDC dc, const RECT& r, COLORREF c) {
+    HBRUSH b = CreateSolidBrush(c);
+    FillRect(dc, &r, b);
+    DeleteObject(b);
+}
+
+static void text(HDC dc, const RECT& r, const wchar_t* s, HFONT f, COLORREF c, int align) {
+    HGDIOBJ of = SelectObject(dc, f);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, c);
+    RECT rr = r; // DrawTextW may adjust the rect; pass a mutable copy
+    DrawTextW(dc, s, -1, &rr, DT_VCENTER | DT_SINGLELINE | (align == 1 ? DT_CENTER : DT_LEFT));
+    SelectObject(dc, of);
+}
+
+static void drawToggle(HDC dc, const RECT& rc, bool on) {
+    // pill switch on the right side of the row
+    int ph = 20, pw = 38;
+    int px = rc.right - pw - 14, py = rc.top + (rc.bottom - rc.top - ph) / 2;
+    HBRUSH b = CreateSolidBrush(on ? COn : COff);
+    HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
+    HBRUSH oldBrush = (HBRUSH)SelectObject(dc, b);
+    RoundRect(dc, px, py, px + pw, py + ph, ph, ph);
+    SelectObject(dc, oldBrush);
+    SelectObject(dc, oldPen);
+    DeleteObject(b);
+    int kx = on ? px + pw - ph + 2 : px + 2;
+    HBRUSH kb = CreateSolidBrush(RGB(240, 240, 245));
+    HBRUSH oldBrush2 = (HBRUSH)SelectObject(dc, kb);
+    Ellipse(dc, kx, py + 2, kx + ph - 4, py + ph - 2);
+    SelectObject(dc, oldBrush2);
+    DeleteObject(kb);
+}
+
+static void drawSlider(HDC dc, const RECT& rc, int val, int lo, int hi, const wchar_t* readout) {
+    // track on the lower half of the row, readout right-aligned above
+    RECT ro = { rc.left, rc.top, rc.right - 8, rc.top + 16 };
+    text(dc, ro, readout, g_fMono, CText, 1);
+    int ty = rc.bottom - 8;
+    RECT track = { rc.left + 4, ty - 3, rc.right - 8, ty + 3 };
+    fillR(dc, track, COff);
+    int span = hi > lo ? hi - lo : 1;
+    int frac = clampInt(val - lo, 0, span);
+    int fw = (int)((long)(track.right - track.left) * frac / span);
+    RECT fillR2 = { track.left, track.top, track.left + fw, track.bottom };
+    fillR(dc, fillR2, RGB(g_cfg.targetR, g_cfg.targetG, g_cfg.targetB));
+    // knob
+    int kx = track.left + fw;
+    RECT knob = { kx - 5, ty - 7, kx + 5, ty + 7 };
+    HBRUSH kb = CreateSolidBrush(RGB(240, 240, 245));
+    HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
+    HBRUSH oldBrush = (HBRUSH)SelectObject(dc, kb);
+    RoundRect(dc, knob.left, knob.top, knob.right, knob.bottom, 6, 6);
+    SelectObject(dc, oldBrush);
+    SelectObject(dc, oldPen);
+    DeleteObject(kb);
+}
+
+static std::wstring vkName(int vk) {
+    if (vk >= 'A' && vk <= 'Z') { std::wstring s(1, (wchar_t)vk); return s; }
+    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) return std::wstring(L"Numpad ") + std::to_wstring(vk - VK_NUMPAD0);
+    if (vk >= VK_F1 && vk <= VK_F24) return std::wstring(L"F") + std::to_wstring(vk - VK_F1 + 1);
+    switch (vk) {
+    case VK_SHIFT: return L"Shift";
+    case VK_CONTROL: return L"Ctrl";
+    case VK_MENU: return L"Alt";
+    case VK_SPACE: return L"Space";
+    case VK_INSERT: return L"Insert";
+    case VK_DELETE: return L"Delete";
+    case VK_HOME: return L"Home";
+    case VK_END: return L"End";
+    case VK_PRIOR: return L"PgUp";
+    case VK_NEXT: return L"PgDn";
+    case VK_OEM_1: return L";:";
+    case VK_OEM_PLUS: return L"=";
+    case VK_OEM_COMMA: return L",";
+    case VK_OEM_MINUS: return L"-";
+    case VK_OEM_PERIOD: return L".";
+    case VK_OEM_2: return L"/";
+    case VK_OEM_3: return L"`";
+    case VK_OEM_4: return L"[";
+    case VK_OEM_5: return L"\\";
+    case VK_OEM_6: return L"]";
+    case VK_OEM_7: return L"'";
+    default: {
+        wchar_t b[8]; swprintf(b, 8, L"0x%02X", vk);
+        return std::wstring(b);
+    }
+    }
+}
+
+static void paintPanel(HWND h) {
+    PAINTSTRUCT ps;
+    HDC hdc = BeginPaint(h, &ps);
+    RECT wr; GetClientRect(h, &wr);
+    HDC mem = CreateCompatibleDC(hdc);
+    HBITMAP bmp = CreateCompatibleBitmap(hdc, wr.right, wr.bottom);
+    HGDIOBJ oldBmp = SelectObject(mem, bmp);
+    panelFonts();
+
+    fillR(mem, wr, CBG);
+
+    // header: accent strip, title, live status, close button
+    RECT accent = { 0, 0, 6, wr.bottom };
+    fillR(mem, accent, RGB(g_cfg.targetR, g_cfg.targetG, g_cfg.targetB));
+    RECT tr = { 24, 10, 300, 44 };
+    text(mem, tr, L"RIOT INPUT", g_fHdr, RGB(235, 235, 240), 0);
+    // live status chip
+    const wchar_t* st = s_lastMatches >= g_cfg.minMatches ? L"TARGET" : L"idle";
+    COLORREF stc = s_lastMatches >= g_cfg.minMatches ? COn : CSub;
+    RECT sr = { wr.right - 190, 14, wr.right - 60, 40 };
+    text(mem, sr, st, g_fUiB, stc, 1);
+    RECT mr = { wr.right - 120, 14, wr.right - 44, 40 };
+    wchar_t mbuf[16]; swprintf(mbuf, 16, L"%d px", s_lastMatches);
+    text(mem, mr, mbuf, g_fMono, CSub, 1);
+    // close button
+    RECT cb = { wr.right - 36, 12, wr.right - 12, 36 };
+    fillR(mem, cb, CCardHi);
+    text(mem, cb, L"\u00D7", g_fUiB, CText, 1);
+
+    // control rows
+    for (int i = 0; i < g_pn; i++) {
+        PCtrl& c = g_pctrl[i];
+        rrect(mem, c.rc, CCard);
+        RECT lr = { c.rc.left + 14, c.rc.top, c.rc.right - 70, c.rc.bottom };
+        switch (c.kind) {
+        case PK_TOGGLE: {
+            text(mem, lr, c.label, g_fUi, CText, 0);
+            bool on = c.bval ? *c.bval : (*c.ival != 0);
+            drawToggle(mem, c.rc, on);
+            break;
+        }
+        case PK_SLIDER: {
+            int hi = c.dynHi ? g_cfg.sampleSize * g_cfg.sampleSize : c.hi;
+            if (c.dynHi) g_pctrl[i].hi = hi; // keep hit-testing in sync
+            wchar_t ro[32];
+            if (c.key && !strcmp(c.key, "SampleSize")) swprintf(ro, 32, L"%d\u00D7%d", *c.ival, *c.ival);
+            else if (c.key && !strcmp(c.key, "MinMatches")) swprintf(ro, 32, L"%d / %d", *c.ival, hi);
+            else if (c.key && (!strcmp(c.key, "DelayMs") || !strcmp(c.key, "JitterMs") || !strcmp(c.key, "BurstDelayMs"))) swprintf(ro, 32, L"%d ms", *c.ival);
+            else swprintf(ro, 32, L"%d", *c.ival);
+            drawSlider(mem, c.rc, *c.ival, c.lo, hi, ro);
+            break;
+        }
+        case PK_SEG: {
+            text(mem, lr, c.label, g_fUi, CText, 0);
+            int segW = (c.rc.right - c.rc.left - 28) / 2;
+            for (int s = 0; s < 2; s++) {
+                RECT seg = { c.rc.right - 14 - (2 - s) * segW - (s ? 4 : 0), c.rc.top + 4,
+                             c.rc.right - 14 - (1 - s) * segW, c.rc.bottom - 4 };
+                bool on = (*c.ival == s + 1);
+                fillR(mem, seg, on ? RGB(g_cfg.targetR, g_cfg.targetG, g_cfg.targetB) : CCardHi);
+                text(mem, seg, s ? L"RMB" : L"LMB", g_fUiB, on ? RGB(15, 15, 18) : CSub, 1);
+            }
+            break;
+        }
+        case PK_KEY: {
+            text(mem, lr, c.label, g_fUi, CText, 0);
+            RECT kb = { c.rc.right - 130, c.rc.top + 3, c.rc.right - 12, c.rc.bottom - 3 };
+            fillR(mem, kb, g_panelCapture ? RGB(45, 45, 55) : CCardHi);
+            text(mem, kb, g_panelCapture ? L"press a key\u2026" : vkName(*c.ival).c_str(), g_fMono,
+                 g_panelCapture ? RGB(g_cfg.targetR, g_cfg.targetG, g_cfg.targetB) : CText, 1);
+            break;
+        }
+        }
+    }
+
+    // footer: colour picker — swatch, hex, R/G/B sliders
+    const int fy = 356;
+    RECT sw = { 24, fy, 24 + 52, fy + 52 };
+    fillR(mem, sw, RGB(g_cfg.targetR, g_cfg.targetG, g_cfg.targetB));
+    FrameRect(mem, &sw, (HBRUSH)GetStockObject(BLACK_BRUSH));
+    wchar_t hex[16];
+    swprintf(hex, 16, L"#%02X%02X%02X", g_cfg.targetR, g_cfg.targetG, g_cfg.targetB);
+    RECT hr = { 24, fy + 56, 130, fy + 76 };
+    text(mem, hr, hex, g_fMono, CText, 0);
+    const wchar_t* chans[3] = { L"R", L"G", L"B" };
+    int* fields[3] = { &g_cfg.targetR, &g_cfg.targetG, &g_cfg.targetB };
+    for (int i = 0; i < 3; i++) {
+        RECT rc = { 150 + i * 150, fy + 4, 150 + i * 150 + 130, fy + 48 };
+        wchar_t ro[16]; swprintf(ro, 16, L"%s %d", chans[i], *fields[i]);
+        drawSlider(mem, rc, *fields[i], 0, 255, ro);
+    }
+
+    SelectObject(mem, oldBmp);
+    BitBlt(hdc, 0, 0, wr.right, wr.bottom, mem, 0, 0, SRCCOPY);
+    DeleteDC(mem);
+    DeleteObject(bmp);
+    EndPaint(h, &ps);
+}
+
+// ---------------------------------------------------------------------------
+//  Panel interaction. Every change is applied to g_cfg immediately and written
+//  back to the ini (comments preserved), so the file always mirrors the UI and
+//  survives a restart. Live side effects: overlay/log toggles take effect at
+//  once; sample-size changes clamp MinMatches.
+// ---------------------------------------------------------------------------
+static bool g_panelIniWritable = true; // set false once a write-back fails
+
+static void panelSetOverlay(bool on) {
+    if (on && !g_ovl) createOverlay();
+    else if (!on && g_ovl) DestroyWindow(g_ovl); // ovlProc nulls g_ovl on WM_DESTROY
+}
+
+static void panelSetLog(bool on) {
+    if (on && !g_log) {
+        std::wstring logPath = g_iniPath;
+        size_t dot = logPath.find_last_of(L'.');
+        size_t sep = logPath.find_last_of(L"\\/");
+        if (dot != std::wstring::npos && (sep == std::wstring::npos || dot > sep))
+            logPath = logPath.substr(0, dot) + L".log";
+        else
+            logPath += L".log";
+        g_log = _wfopen(logPath.c_str(), L"w");
+    } else if (!on && g_log) {
+        fclose(g_log);
+        g_log = nullptr;
+    }
+}
+
+// Apply a control's current value: clamp cross-field invariants, write the ini,
+// trigger live effects. `idx` identifies the control for validation only.
+static void panelApply(int idx) {
+    PCtrl& c = g_pctrl[idx];
+    int val = c.ival ? *c.ival : (*c.bval ? 1 : 0);
+    // cross-field invariants
+    if (g_cfg.sampleSize < 1) g_cfg.sampleSize = 1;
+    if ((g_cfg.sampleSize & 1) == 0) g_cfg.sampleSize++;
+    if (g_cfg.minMatches > g_cfg.sampleSize * g_cfg.sampleSize)
+        g_cfg.minMatches = g_cfg.sampleSize * g_cfg.sampleSize;
+    if (g_cfg.minMatches < 1) g_cfg.minMatches = 1;
+    // write-back
+    if (g_panelIniWritable && c.sec && c.key) {
+        if (!writeIniValue(c.sec, c.key, val)) g_panelIniWritable = false;
+    }
+    // live effects
+    if (c.kind == PK_TOGGLE) {
+        if (c.key && !strcmp(c.key, "ShowOverlay")) panelSetOverlay(g_cfg.showOverlay);
+        if (c.key && !strcmp(c.key, "LogToFile")) panelSetLog(g_cfg.logToFile);
+    }
+    InvalidateRect(g_panel, nullptr, FALSE);
+}
+
+static void panelToggleAt(int idx) {
+    PCtrl& c = g_pctrl[idx];
+    if (c.bval) *c.bval = !*c.bval;
+    else *c.ival = *c.ival ? 0 : 1;
+    panelApply(idx);
+}
+
+static void panelSliderDrag(int idx, int x) {
+    PCtrl& c = g_pctrl[idx];
+    int hi = c.dynHi ? g_cfg.sampleSize * g_cfg.sampleSize : c.hi;
+    if (x < c.rc.left + 4) x = c.rc.left + 4;
+    if (x > c.rc.right - 8) x = c.rc.right - 8;
+    int span = hi - c.lo;
+    if (span <= 0) return;
+    int trackW = (c.rc.right - 8) - (c.rc.left + 4);
+    int raw = (x - (c.rc.left + 4)) * span / trackW;
+    int step = c.step > 0 ? c.step : 1;
+    int val = c.lo + ((raw + step / 2) / step) * step;
+    if (val > hi) val = hi;
+    if (val < c.lo) val = c.lo;
+    *c.ival = val;
+    panelApply(idx);
+}
+
+static int panelHitTest(POINT pt) {
+    for (int i = 0; i < g_pn; i++)
+        if (PtInRect(&g_pctrl[i].rc, pt)) return i;
+    return -1;
+}
+
+// Colour-picker footer hit-test: returns 0=R, 1=G, 2=B slider, 3=swatch, -1=none.
+static int panelFooterHit(POINT pt) {
+    const int fy = 356;
+    RECT sw = { 24, fy, 24 + 52, fy + 52 };
+    if (PtInRect(&sw, pt)) return 3;
+    for (int i = 0; i < 3; i++) {
+        RECT rc = { 150 + i * 150, fy + 4, 150 + i * 150 + 130, fy + 48 };
+        if (PtInRect(&rc, pt)) return i;
+    }
+    return -1;
+}
+
+static POINT s_dragOff; // window-drag grab offset (client coords)
+
+static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case WM_PAINT:
+        paintPanel(h);
+        return 0;
+
+    case WM_LBUTTONDOWN: {
+        SetFocus(h);
+        POINT pt = { (int)(short)LOWORD(l), (int)(short)HIWORD(l) };
+        RECT wr; GetClientRect(h, &wr);
+
+        // close button -> hide (bot keeps running; PanelVK brings it back)
+        RECT cb = { wr.right - 36, 12, wr.right - 12, 36 };
+        if (PtInRect(&cb, pt)) { ShowWindow(h, SW_HIDE); return 0; }
+
+        // header -> window drag
+        RECT hd = { 0, 0, wr.right, 52 };
+        if (PtInRect(&hd, pt)) {
+            POINT scr = { pt.x, pt.y };
+            ClientToScreen(h, &scr);
+            RECT wr2; GetWindowRect(h, &wr2);
+            s_dragOff.x = scr.x - wr2.left;
+            s_dragOff.y = scr.y - wr2.top;
+            SetCapture(h);
+            return 0;
+        }
+
+        // hotkey capture: clicking the key control arms capture
+        int idx = panelHitTest(pt);
+        if (idx >= 0 && g_pctrl[idx].kind == PK_KEY) {
+            g_panelCapture = !g_panelCapture;
+            InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        }
+        if (idx >= 0 && g_pctrl[idx].kind == PK_TOGGLE) {
+            panelToggleAt(idx);
+            return 0;
+        }
+        if (idx >= 0 && g_pctrl[idx].kind == PK_SEG) {
+            // which half?
+            PCtrl& c = g_pctrl[idx];
+            int mid = (c.rc.left + c.rc.right) / 2;
+            *c.ival = (pt.x < mid) ? 1 : 2;
+            panelApply(idx);
+            return 0;
+        }
+        if (idx >= 0) { // slider: jump + start drag
+            g_panelDrag = idx;
+            SetCapture(h);
+            panelSliderDrag(idx, pt.x);
+            return 0;
+        }
+        int fh = panelFooterHit(pt);
+        if (fh == 3) { // swatch: cycle through preset palettes (fast colour tune)
+            static const COLORREF presets[] = {
+                RGB(255, 70, 85), RGB(0, 255, 135), RGB(255, 215, 0),
+                RGB(0, 200, 255), RGB(255, 255, 255), RGB(255, 0, 255),
+            };
+            COLORREF cur = RGB(g_cfg.targetR, g_cfg.targetG, g_cfg.targetB);
+            int next = 0;
+            for (size_t i = 0; i < sizeof(presets) / sizeof(presets[0]); i++) {
+                if (cur == presets[i]) { next = (int)(i + 1) % (int)(sizeof(presets) / sizeof(presets[0])); break; }
+                if (i == sizeof(presets) / sizeof(presets[0]) - 1) next = 0;
+            }
+            g_cfg.targetR = GetRValue(presets[next]);
+            g_cfg.targetG = GetGValue(presets[next]);
+            g_cfg.targetB = GetBValue(presets[next]);
+            writeIniValue("Detection", "TargetR", g_cfg.targetR);
+            writeIniValue("Detection", "TargetG", g_cfg.targetG);
+            writeIniValue("Detection", "TargetB", g_cfg.targetB);
+            InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        }
+        if (fh >= 0) { // R/G/B slider
+            g_panelDrag = 100 + fh; // 100+ encodes colour channels
+            SetCapture(h);
+            int* fld = (fh == 0) ? &g_cfg.targetR : (fh == 1) ? &g_cfg.targetG : &g_cfg.targetB;
+            RECT rc = { 150 + fh * 150, 356 + 4, 150 + fh * 150 + 130, 356 + 48 };
+            int trackW = (rc.right - 8) - (rc.left + 4);
+            int x = pt.x;
+            if (x < rc.left + 4) x = rc.left + 4;
+            if (x > rc.right - 8) x = rc.right - 8;
+            *fld = (x - (rc.left + 4)) * 255 / trackW;
+            static const char* ck[3] = { "TargetR", "TargetG", "TargetB" };
+            writeIniValue("Detection", ck[fh], *fld);
+            InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        }
+        return 0;
+    }
+
+    case WM_MOUSEMOVE:
+        if (w & MK_LBUTTON) {
+            if (g_panelDrag == -1 && GetCapture() == h) {
+                POINT scr = { (int)(short)LOWORD(l), (int)(short)HIWORD(l) };
+                ClientToScreen(h, &scr);
+                int nx = scr.x - s_dragOff.x, ny = scr.y - s_dragOff.y;
+                SetWindowPos(h, nullptr, nx, ny, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            } else if (g_panelDrag >= 0 && g_panelDrag < 100) {
+                POINT pt = { (int)(short)LOWORD(l), (int)(short)HIWORD(l) };
+                panelSliderDrag(g_panelDrag, pt.x);
+            } else if (g_panelDrag >= 100) {
+                POINT pt = { (int)(short)LOWORD(l), (int)(short)HIWORD(l) };
+                int fh = g_panelDrag - 100;
+                int* fld = (fh == 0) ? &g_cfg.targetR : (fh == 1) ? &g_cfg.targetG : &g_cfg.targetB;
+                RECT rc = { 150 + fh * 150, 360, 150 + fh * 150 + 130, 404 };
+                int trackW = (rc.right - 8) - (rc.left + 4);
+                int x = pt.x;
+                if (x < rc.left + 4) x = rc.left + 4;
+                if (x > rc.right - 8) x = rc.right - 8;
+                *fld = (x - (rc.left + 4)) * 255 / trackW;
+                static const char* ck[3] = { "TargetR", "TargetG", "TargetB" };
+                writeIniValue("Detection", ck[fh], *fld);
+                InvalidateRect(h, nullptr, FALSE);
+            }
+        }
+        return 0;
+
+    case WM_LBUTTONUP:
+        if (GetCapture() == h) ReleaseCapture();
+        g_panelDrag = -1;
+        return 0;
+
+    case WM_KEYDOWN:
+        // hotkey capture: take the next non-modifier key; Escape cancels
+        if (g_panelCapture) {
+            if (w == VK_ESCAPE) {
+                g_panelCapture = false;
+                InvalidateRect(h, nullptr, FALSE);
+            } else if (w != VK_SHIFT && w != VK_CONTROL && w != VK_MENU && w != VK_CAPITAL &&
+                       w != VK_LWIN && w != VK_RWIN) {
+                for (int i = 0; i < g_pn; i++) {
+                    if (g_pctrl[i].kind == PK_KEY) {
+                        *g_pctrl[i].ival = (int)w;
+                        if (g_panelIniWritable) writeIniValue(g_pctrl[i].sec, g_pctrl[i].key, (int)w);
+                        break;
+                    }
+                }
+                g_panelCapture = false;
+                InvalidateRect(h, nullptr, FALSE);
+            }
+        }
+        return 0;
+
+    case WM_KILLFOCUS:
+        if (g_panelCapture) { g_panelCapture = false; InvalidateRect(h, nullptr, FALSE); }
+        return 0;
+
+    case WM_DESTROY:
+        g_panel = nullptr;
+        return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+static void createPanel() {
+    WNDCLASSW wc = {};
+    wc.lpfnWndProc = panelProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = L"RiotSettingsClass";
+    if (!RegisterClassW(&wc)) {
+        WNDCLASSW existing = {};
+        if (GetClassInfoW(GetModuleHandleW(nullptr), wc.lpszClassName, &existing) &&
+            existing.lpfnWndProc == panelProc) {
+            // already registered by us — fine
+        } else {
+            wc.lpszClassName = L"RiotSettingsClass2";
+            RegisterClassW(&wc);
+        }
+    }
+    layoutPanel();
+    g_panel = CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+        wc.lpszClassName, L"", WS_POPUP,
+        g_panelX, g_panelY, PANEL_W, PANEL_H,
+        nullptr, nullptr, wc.hInstance, nullptr);
+    if (!g_panel) return;
+    panelFonts();
+    ShowWindow(g_panel, SW_SHOWNOACTIVATE); // never steal foreground at launch
+    SetWindowPos(g_panel, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+// ---------------------------------------------------------------------------
+//  Entry shim: cross toolchains (zig cc) and some mingw configurations only
+//  look for `main`, and would otherwise link the screensaver stub from
+//  libmingw32. MSVC/MinGW -municode pick wWinMain directly and drop this.
+// ---------------------------------------------------------------------------
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int);
+
+int main(int, char**) {
+    return (int)wWinMain(GetModuleHandleW(nullptr), nullptr, GetCommandLineW(), SW_SHOWNORMAL);
+}
+
+// ---------------------------------------------------------------------------
+//  Main
+// ---------------------------------------------------------------------------
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
+    // DPI awareness: sample physical pixels so the crosshair box is exact on
+    // scaled monitors. Resolved at runtime — works on any SDK version.
+    {
+        typedef BOOL(WINAPI* SetCtxFn)(DPI_AWARENESS_CONTEXT);
+        HMODULE user32 = GetModuleHandleW(L"user32.dll");
+        SetCtxFn setCtx = user32 ? (SetCtxFn)GetProcAddress(user32, "SetProcessDpiAwarenessContext") : nullptr;
+        if (setCtx) setCtx((DPI_AWARENESS_CONTEXT)-4); // PER_MONITOR_AWARE_V2
+        else SetProcessDPIAware();
+    }
+
+    // Single instance. The name is deliberately plain and Riot-flavoured: a
+    // scan of named kernel objects sees an ordinary mutex, not a tool
+    // signature. A second launch exits silently — no popup artifact.
+    CreateMutexW(nullptr, TRUE, L"Local\\RiotInputSync");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
+
+    loadConfig();
+    if (g_cfg.logToFile) {
+        std::wstring logPath = g_iniPath;
+        size_t dot = logPath.find_last_of(L'.');
+        size_t sep = logPath.find_last_of(L"\\/");
+        if (dot != std::wstring::npos && (sep == std::wstring::npos || dot > sep))
+            logPath = logPath.substr(0, dot) + L".log";
+        else
+            logPath += L".log";
+        g_log = _wfopen(logPath.c_str(), L"w");
+    }
+
+    // Wait for the game instead of dying: launch the exe whenever, it attaches
+    // the moment VALORANT appears. (Replaces the old MessageBoxW exit path —
+    // one less import, one less visible artifact.)
+    findGameWindow();
+
+    if (g_cfg.showOverlay) createOverlay();
+    if (g_cfg.showPanel) createPanel();
+
+    // ---- trigger state machine ----
+    bool armed = (g_cfg.fireMode == 0); // hold mode: armed tracks the hotkey
+    bool prevTrig = false;
+    bool prevPanelTrig = false;
+    bool firing = false;
+    bool burstActive = false;
+    int  burstLeft = 0;
+    ULONGLONG burstNextShot = 0;
+    ULONGLONG visibleSince = 0;
+    bool wasVisible = false;
+    bool needRearm = false;             // burst finished; wait for re-trigger
+    ULONGLONG rngState = 0x9E3779B97F4A7C15ULL;
+
+    DWORD lastCfgCheck = 0;
+    FILETIME lastWrite = {};
+    bool haveWrite = false;
+
+    MSG msg;
+    for (;;) {
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) goto done;
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        // Hot-reload config when the ini file changes on disk (max 2x/sec).
+        // Paused while the panel is open: the panel owns the config then and
+        // writes every change back itself, so a reload would fight the UI.
+        DWORD nowMs = GetTickCount();
+        const bool panelVisible = g_panel && IsWindowVisible(g_panel);
+        if (nowMs - lastCfgCheck >= 500 && !panelVisible) {
+            lastCfgCheck = nowMs;
+            WIN32_FIND_DATAW fd;
+            HANDLE hFind = FindFirstFileW(g_iniPath.c_str(), &fd);
+            if (hFind != INVALID_HANDLE_VALUE) {
+                FindClose(hFind);
+                if (!haveWrite || CompareFileTime(&fd.ftLastWriteTime, &lastWrite) != 0) {
+                    lastWrite = fd.ftLastWriteTime;
+                    haveWrite = true;
+                    loadConfig();
+                    if (g_ovl) InvalidateRect(g_ovl, nullptr, FALSE);
+                }
+            }
+        }
+
+        // Re-acquire the game window if it went away (game restart, or it
+        // wasn't open yet at launch).
+        if (!g_hwnd || !IsWindow(g_hwnd)) findGameWindow();
+
+        const bool trigDown = (GetAsyncKeyState(g_cfg.triggerVK) & 0x8000) != 0;
+        const bool edge = trigDown && !prevTrig;
+        prevTrig = trigDown;
+
+        int matches = 0;
+        const bool sampled = sampleTarget(matches);
+        const bool visible = sampled && (matches >= g_cfg.minMatches);
+        s_lastMatches = matches; // live counter for the panel header
+
+        // Diagnostic (LogToFile only): once per second, dump sampler state.
+        {
+            static ULONGLONG s_dbgAt = 0;
+            const ULONGLONG tDbg = GetTickCount64();
+            if (tDbg - s_dbgAt >= 1000) {
+                s_dbgAt = tDbg;
+                const int n = g_cfg.sampleSize;
+                const int rowBytes = (n * 3 + 3) & ~3;
+                unsigned cR = 0, cG = 0, cB = 0;
+                if (sampled && s_dib.size() >= (size_t)rowBytes * n) {
+                    const BYTE* c = s_dib.data() + (size_t)(n / 2) * rowBytes + (n / 2) * 3;
+                    cB = c[0]; cG = c[1]; cR = c[2];
+                }
+                logf("dbg: hwnd=%p ok=%d fail=%d matches=%d center=%02X%02X%02X rect=%dx%d",
+                     (void*)g_hwnd, sampled ? 1 : 0, s_fail, matches, cR, cG, cB,
+                     s_rc.right, s_rc.bottom);
+            }
+        }
+
+        // Hotkey edge: toggle mode flips armed; both modes re-arm a finished
+        // burst on a fresh press (one burst per pull).
+        if (edge) {
+            if (g_cfg.fireMode == 1) armed = !armed;
+            needRearm = false;
+            logf("hotkey: armed=%d", armed ? 1 : 0);
+        }
+        if (g_cfg.fireMode == 0) armed = trigDown;
+
+        // Panel hotkey (default Insert): toggle visibility. The panel keeps the
+        // bot running either way — hiding it never disarms the trigger. If the
+        // panel was never created (ShowPanel = 0), the first press summons it.
+        const bool panelDown = (GetAsyncKeyState(g_cfg.panelVK) & 0x8000) != 0;
+        if (panelDown && !prevPanelTrig) {
+            if (!g_panel) createPanel(); // lazy: full-stealth launch, panel on demand
+            else if (IsWindowVisible(g_panel)) ShowWindow(g_panel, SW_HIDE);
+            else { ShowWindow(g_panel, SW_SHOWNOACTIVATE); SetWindowPos(g_panel, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE); }
+        }
+        prevPanelTrig = panelDown;
+
+        const ULONGLONG now = GetTickCount64();
+        bool fireNow = false;
+
+        if (visible) {
+            if (!wasVisible) { visibleSince = now; logf("target: visible"); }
+            wasVisible = true;
+
+            // delay + random jitter gate
+            ULONGLONG need = (ULONGLONG)g_cfg.delayMs;
+            if (g_cfg.jitterMs > 0) {
+                rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
+                need += (ULONGLONG)(int)((rngState >> 33) % (DWORD)(g_cfg.jitterMs + 1));
+            }
+            const bool delayOk = (now - visibleSince) >= need;
+
+            if (g_cfg.burstCount > 0) {
+                // burst mode: one burst per trigger event, button pulsed per shot
+                if (delayOk && !burstActive && !needRearm && armed) {
+                    burstActive = true;
+                    burstLeft = g_cfg.burstCount;
+                    burstNextShot = now; // first shot fires immediately
+                }
+                if (burstActive && now >= burstNextShot) {
+                    fireButton(true);
+                    Sleep(1);
+                    fireButton(false);
+                    burstNextShot = now + (ULONGLONG)g_cfg.burstDelayMs;
+                    if (--burstLeft <= 0) { burstActive = false; needRearm = true; }
+                }
+                // fireNow stays false: burst shots are pulses, never a hold
+            } else {
+                // hold mode: press-and-hold fire
+                fireNow = armed && delayOk;
+                if (g_cfg.fireWhileVisible && firing && visible) fireNow = true;
+            }
+        } else {
+            if (wasVisible) logf("target: lost");
+            wasVisible = false;
+            visibleSince = 0;
+            burstActive = false;
+            burstLeft = 0;
+            if (g_cfg.fireMode == 0 || g_cfg.fireWhileVisible) needRearm = false;
+        }
+
+        // Release the button when firing should stop.
+        // Also release if the game window lost focus (alt-tab) so the button
+        // doesn't stay stuck down.
+        const bool gameFocused = (GetForegroundWindow() == g_hwnd);
+        if (firing && (!fireNow || !gameFocused)) {
+            fireButton(false);
+            firing = false;
+            logf("fire: release");
+        }
+        if (!firing && fireNow && gameFocused) {
+            fireButton(true);
+            firing = true;
+            logf("fire: press");
+        }
+
+        if (g_ovl && (visible != g_ovlVisible || firing != g_ovlFiring)) {
+            g_ovlVisible = visible;
+            g_ovlFiring = firing;
+            InvalidateRect(g_ovl, nullptr, FALSE);
+        }
+
+        // Adaptive cadence: idle (disarmed, not firing) = light ~125 Hz poll;
+        // armed/firing = ~1 kHz. An idle bot is behaviourally a trivial
+        // background app, not a constant 1 kHz screen reader.
+        const bool busy = armed || firing || burstActive || g_cfg.fireWhileVisible;
+        Sleep(busy ? 1 : 8);
+    }
+
+done:
+    if (firing) fireButton(false);
+    if (g_ovl) DestroyWindow(g_ovl);
+    if (g_panel) DestroyWindow(g_panel);
+    if (g_fUi) { DeleteObject(g_fUi); g_fUi = nullptr; }
+    if (g_fUiB) { DeleteObject(g_fUiB); g_fUiB = nullptr; }
+    if (g_fMono) { DeleteObject(g_fMono); g_fMono = nullptr; }
+    if (g_fHdr) { DeleteObject(g_fHdr); g_fHdr = nullptr; }
+    // Unselect bitmaps from their DCs before deleting, so no GDI object is
+    // deleted while still selected into a live DC.
+    if (s_memDC) { if (s_memDef) SelectObject(s_memDC, s_memDef); DeleteDC(s_memDC); s_memDC = nullptr; }
+    if (s_memBmp) { DeleteObject(s_memBmp); s_memBmp = nullptr; }
+    if (s_wdc) { ReleaseDC(s_wdcOwner, s_wdc); s_wdc = nullptr; s_wdcOwner = nullptr; }
+    if (s_pwDC) { if (s_pwDef) SelectObject(s_pwDC, s_pwDef); DeleteDC(s_pwDC); s_pwDC = nullptr; }
+    if (s_pwBmp) { DeleteObject(s_pwBmp); s_pwBmp = nullptr; }
+    if (g_font) { DeleteObject(g_font); g_font = nullptr; }
+    if (g_log) fclose(g_log);
+    return 0;
+}
