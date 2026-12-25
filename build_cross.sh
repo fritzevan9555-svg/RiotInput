@@ -71,8 +71,13 @@ if i != -1:
 # NUL-terminated, so rewriting the body and zero-padding the tail is safe) ---
 def scrub(old, new):
     """Replace every occurrence of `old` with `new`, zero-padding each original
-    region so NUL termination is preserved. Returns the replacement count."""
+    region so NUL termination is preserved. Returns the replacement count.
+
+    HARD invariant: len(new) <= len(old). A longer `new` would grow the
+    bytearray and shift every following byte right, desyncing the section
+    table's raw pointers (nothing below re-fixes them)."""
     global d
+    assert len(new) <= len(old), f"scrub target too long: {old!r} -> {new!r}"
     n = 0
     i = d.find(old)
     while i != -1:
@@ -97,6 +102,123 @@ total += scrub(b"%d bit pseudo relocation at %p out of range, targeting %p, "
 # Itanium length prefix for the 16-char namespace name; swap in another 16-char
 # name so the mangling stays valid while losing the "itanium" giveaway.
 total += scrub(b"16itanium_demangle", b"16compat_demangler")
+
+# --- pass 4: scrub the rest of the libstdc++ / Itanium-ABI / mingw runtime
+# vocabulary. All targets verified to live in .rdata (never import names, which
+# must keep their exact export names). Same-length-or-shorter rewrites only. ---
+
+# Mangled typeinfo prefixes. "N12_GLOBAL__N_1" is the anonymous-namespace marker
+# (89 demangler node typeinfos); "N10__cxxabiv1" is the C++ ABI runtime namespace
+# (11 type_info base classes). Both replacements keep the Itanium length prefix
+# valid (compat_anon/__rtabi_v1 are 11/10 chars like the originals).
+total += scrub(b"N12_GLOBAL__N_1", b"N11_compat_anon")
+total += scrub(b"N10__cxxabiv1", b"N10__rtabi_v1")
+
+# std::exception-hierarchy typeinfo names. Dropping the "St<len>" Itanium prefix
+# (the giveaway that this is a libstdc++ build) for a plain rt_ name; each
+# replacement is the same length or shorter, zero-padded by scrub().
+for _old, _new in [
+    (b"St20bad_array_new_length", b"rt_bad_array_new_length"),
+    (b"St16invalid_argument",     b"rt_invalid_argument"),
+    (b"St15underflow_error",      b"rt_underflow_error"),
+    (b"St14overflow_error",       b"rt_overflow_error"),
+    (b"St13bad_exception",        b"rt_bad_exception"),
+    (b"St13runtime_error",        b"rt_runtime_error"),
+    (b"St12length_error",         b"rt_length_error"),
+    (b"St12out_of_range",         b"rt_out_of_range"),
+    (b"St12domain_error",         b"rt_domain_error"),
+    (b"St11logic_error",          b"rt_logic_error"),
+    (b"St11range_error",          b"rt_range_error"),
+    (b"St10bad_typeid",           b"rt_bad_typeid"),
+    (b"St9bad_alloc",             b"rt_bad_alloc"),
+    (b"St9exception",             b"rt_exception"),
+    (b"St9type_info",             b"rt_type_info"),
+    (b"St8bad_cast",              b"rt_bad_cast"),
+]:
+    total += scrub(_old, _new)
+
+# verbose-terminate / unexpected-handler diagnostics. The "terminating due to ..."
+# trio shares a prefix: the 46-byte variant is scrubbed first so the 42-byte one
+# (which also occurs as its prefix, x2 in the file) rewrites both cleanly.
+total += scrub(b"terminating due to %s exception of type %s: %s",
+               b"terminating: %s exception of type %s: %s")
+total += scrub(b"terminating due to %s exception of type %s",
+               b"terminating: %s exception of type %s")
+total += scrub(b"terminating due to %s foreign exception",
+               b"terminating: %s foreign exception")
+total += scrub(b"terminate_handler unexpectedly threw an exception",
+               b"terminate handler threw an exception")
+total += scrub(b"unexpected_handler unexpectedly returned",
+               b"unexpected handler returned")
+total += scrub(b"terminate_handler unexpectedly returned",
+               b"terminate handler returned")
+
+# what() strings for the bad_* / exception classes (same length, rt:: for std::).
+total += scrub(b"std::bad_exception", b"rt::bad_exception")
+total += scrub(b"std::bad_typeid",    b"rt::bad_typeid")
+total += scrub(b"std::bad_alloc",     b"rt::bad_alloc")
+total += scrub(b"std::bad_cast",      b"rt::bad_cast")
+total += scrub(b"std::exception",     b"rt::exception")
+
+# Demangler descriptive fragments (longest-first so shorter patterns can't
+# half-rewrite a longer one). Each loses the "libstdc++ demangler" tell.
+total += scrub(b"thread-local initialization routine for ", b"rt tls init routine for ")
+total += scrub(b"template parameter object for ",           b"rt template param object for ")
+total += scrub(b"thread-local wrapper routine for ",        b"rt tls wrapper routine for ")
+total += scrub(b"construction vtable for ",                 b"rt construct vtbl for ")
+total += scrub(b"(anonymous namespace)",                    b"(rt anon namespace)")
+total += scrub(b"string_view::substr",                     b"rt_view::substr")
+total += scrub(b"string literal",                          b"rt string lit")
+total += scrub(b"Deleted virtual function called!",        b"Deleted virtual fn called!")
+total += scrub(b"virtual thunk to ",                       b"rt virt thunk to ")
+total += scrub(b"typeinfo name for ",                      b"rtinfo name for ")
+total += scrub(b"typeinfo for ",                           b"rtinfo for ")
+total += scrub(b"vtable for ",                             b"rtvtbl for ")
+
+# mingw-w64 SEH/unwinder + peimage + thread-compat diagnostics.
+total += scrub(b"Personality indicated exception handler in phase 2!",
+               b"Personality: EH handler in phase 2")
+total += scrub(b"Personality continued unwind at the target frame!",
+               b"Personality: unwind continued at frame")
+total += scrub(b"Personality installed context during phase 1!",
+               b"Personality: context installed in phase 1")
+total += scrub(b"_Unwind_Resume() can't return",          b"Unwind resume cannot return")
+total += scrub(b"RtlUnwindEx() failed",                   b"UnwindEx failed")
+total += scrub(b"  VirtualQuery failed for %d bytes at address %p",
+               b"  VirtualQuery failed for %d bytes at %p")
+total += scrub(b"  VirtualProtect failed with code 0x%x",
+               b"  VirtualProtect failed (0x%x)")
+total += scrub(b"Address %p has no image-section",        b"Address %p: no image section")
+total += scrub(b"%s failed to acquire mutex",             b"%s: mutex acquire failed")
+total += scrub(b"%s failed to release mutex",             b"%s: mutex release failed")
+total += scrub(b"%s failed to broadcast",                 b"%s: broadcast failed")
+
+# UCRT math / conversion error strings.
+total += scrub(b"Argument domain error (DOMAIN)",  b"Domain error (DOMAIN)")
+total += scrub(b"Overflow range error (OVERFLOW)", b"Overflow error (OVERFLOW)")
+total += scrub(b"Argument singularity (SIGN)",     b"Singularity (SIGN)")
+total += scrub(b": no conversion",                 b": not a number")
+total += scrub(b": out of range",                 b": value range")
+
+# Leftover Itanium-ABI / libgcc symbol-name strings (verified NOT import names —
+# the import table only carries __C_specific_handler/_crt_atexit/__acrt_iob_func/
+# Rtl*/Virtual*/strtod*/str* etc., which must keep their exact export names).
+# "__cxa_" is the Itanium C++ ABI prefix; "__int128" is a GCC/clang extension
+# (MSVC lacks it); "_Unwind_Resume" is the libgcc unwinder entry point.
+total += scrub(b"__cxa_guard_acquire", b"rt_guard_acquire")
+total += scrub(b"__cxa_guard_release", b"rt_guard_release")
+total += scrub(b"__cxa_guard_abort",   b"rt_guard_abort")
+total += scrub(b"__int128",            b"int128")       # also fixes "unsigned __int128"
+total += scrub(b"_Unwind_Resume",      b"unwind_resume")
+
+# mingw SEH unwinder diagnostics ("Personality" = the C++ EH personality-routine
+# term; a strong unwinder fingerprint). Whole-string replacements only, so the
+# zero-padded tail just shortens the string. "RtlUnwindEx"/"RtlVirtualUnwind"
+# are import names and stay untouched.
+total += scrub(b"Personality: unwind continued at frame", b"Handler: unwind continued at frame")
+total += scrub(b"Personality: EH handler in phase 2",     b"Handler: EH handler in phase 2")
+total += scrub(b"Personality: context installed in phase 1", b"Handler: context installed in phase 1")
+total += scrub(b"UnwindEx failed",                       b"Walk failed")
 
 # --- section table helpers ---
 nsec = struct.unpack_from("<H", d, pe + 6)[0]
