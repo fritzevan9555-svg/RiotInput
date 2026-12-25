@@ -3,6 +3,9 @@
 *.obj
 *.log
 
+# Downloaded cross-compiler toolchain
+.zigtool/
+
 # Internal agent/tooling state
 .swarm/
 

@@ -680,11 +680,19 @@ static bool writeIniValue(const char* sec, const char* key, int val) {
     std::string out;
     bool inSec = false, found = false;
     size_t pos = 0;
-    while (pos <= data.size()) {
+    while (pos < data.size()) {
         size_t eol = data.find_first_of("\r\n", pos);
         bool last = (eol == std::string::npos);
         std::string line = data.substr(pos, last ? std::string::npos : eol - pos);
-        if (!last) pos = eol + 1; else pos = data.size() + 1;
+        if (last) {
+            pos = data.size();
+        } else {
+            pos = eol + 1;
+            // \r\n is ONE terminator: consuming only the \r would strand the
+            // \n, which the next iteration would emit as a phantom blank
+            // line — doubling every line ending on each write.
+            if (data[eol] == '\r' && pos < data.size() && data[pos] == '\n') pos++;
+        }
         std::string t = trimS(line);
         if (!t.empty() && t.front() == '[' && t.back() == ']') {
             inSec = toLowerS(trimS(t.substr(1, t.size() - 2))) == toLowerS(sec);
@@ -710,10 +718,13 @@ static bool writeIniValue(const char* sec, const char* key, int val) {
         }
         out += line;
         if (!last) out += "\r\n";
-        if (last && line.empty()) break;
     }
     if (!found) {
-        out += "\r\n[" + std::string(sec) + "]\r\n" + std::string(key) + " = " + std::to_string(val) + "\r\n";
+        // Separate the appended section from existing content: blank line if
+        // the file ended with a newline, plain terminator if it didn't, and
+        // nothing at all if the file is empty (no leading blank line).
+        if (!out.empty()) out += "\r\n";
+        out += "[" + std::string(sec) + "]\r\n" + std::string(key) + " = " + std::to_string(val) + "\r\n";
     }
     FILE* f = _wfopen(g_iniPath.c_str(), L"wb");
     if (!f) return false;
@@ -974,12 +985,20 @@ static void panelApply(int idx) {
     // cross-field invariants
     if (g_cfg.sampleSize < 1) g_cfg.sampleSize = 1;
     if ((g_cfg.sampleSize & 1) == 0) g_cfg.sampleSize++;
-    if (g_cfg.minMatches > g_cfg.sampleSize * g_cfg.sampleSize)
+    bool mmClamped = false;
+    if (g_cfg.minMatches > g_cfg.sampleSize * g_cfg.sampleSize) {
         g_cfg.minMatches = g_cfg.sampleSize * g_cfg.sampleSize;
-    if (g_cfg.minMatches < 1) g_cfg.minMatches = 1;
+        mmClamped = true;
+    }
+    if (g_cfg.minMatches < 1) { g_cfg.minMatches = 1; mmClamped = true; }
     // write-back
     if (g_panelIniWritable && c.sec && c.key) {
         if (!writeIniValue(c.sec, c.key, val)) g_panelIniWritable = false;
+        // A smaller sample box clamps MinMatches down; persist that too, or
+        // the next ini reload resurrects the stale unclamped value and the
+        // trigger flip-flops between panel and file states.
+        if (mmClamped && c.key && !strcmp(c.key, "SampleSize"))
+            writeIniValue("Detection", "MinMatches", g_cfg.minMatches);
     }
     // live effects
     if (c.kind == PK_TOGGLE) {
@@ -1210,7 +1229,7 @@ static void createPanel() {
         wc.lpszClassName, L"", WS_POPUP,
         g_panelX, g_panelY, PANEL_W, PANEL_H,
         nullptr, nullptr, wc.hInstance, nullptr);
-    if (!g_panel) return;
+    if (!g_panel) { logf("panel: create failed (err=%lu)", GetLastError()); return; }
     panelFonts();
     ShowWindow(g_panel, SW_SHOWNOACTIVATE); // never steal foreground at launch
     SetWindowPos(g_panel, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -1281,8 +1300,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     ULONGLONG rngState = 0x9E3779B97F4A7C15ULL;
 
     DWORD lastCfgCheck = 0;
-    FILETIME lastWrite = {};
-    bool haveWrite = false;
+    FILETIME cfgWrite = {};
+    DWORD cfgSize = 0;
+    bool cfgSeeded = false;   // seen the ini at least once
+    bool cfgPending = false; // change observed; awaiting a stable confirmation
 
     MSG msg;
     for (;;) {
@@ -1295,6 +1316,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         // Hot-reload config when the ini file changes on disk (max 2x/sec).
         // Paused while the panel is open: the panel owns the config then and
         // writes every change back itself, so a reload would fight the UI.
+        // A change is only applied after two consecutive identical observations
+        // (mtime AND size): a single poll can catch an editor mid-save with a
+        // truncated or half-written file, which would load a torn config.
         DWORD nowMs = GetTickCount();
         const bool panelVisible = g_panel && IsWindowVisible(g_panel);
         if (nowMs - lastCfgCheck >= 500 && !panelVisible) {
@@ -1303,9 +1327,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             HANDLE hFind = FindFirstFileW(g_iniPath.c_str(), &fd);
             if (hFind != INVALID_HANDLE_VALUE) {
                 FindClose(hFind);
-                if (!haveWrite || CompareFileTime(&fd.ftLastWriteTime, &lastWrite) != 0) {
-                    lastWrite = fd.ftLastWriteTime;
-                    haveWrite = true;
+                const bool changed = !cfgSeeded
+                    || CompareFileTime(&fd.ftLastWriteTime, &cfgWrite) != 0
+                    || fd.nFileSizeLow != cfgSize;
+                if (changed) {
+                    cfgWrite = fd.ftLastWriteTime;
+                    cfgSize = fd.nFileSizeLow;
+                    cfgSeeded = true;
+                    cfgPending = true;
+                } else if (cfgPending) {
+                    cfgPending = false;
                     loadConfig();
                     if (g_ovl) InvalidateRect(g_ovl, nullptr, FALSE);
                 }
