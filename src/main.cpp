@@ -98,6 +98,7 @@ struct Config {
 };
 
 static Config g_cfg;
+static bool g_classBound = false;   // true once FindWindowW(class) has succeeded; gates the re-poll + rebinding on a WindowClass change (see findGameWindow / main loop)
 static std::wstring g_iniPath = L"RiotInput.ini";
 static FILE* g_log = nullptr;
 
@@ -224,7 +225,11 @@ static void loadConfig() {
     if (c.panelVK <= 0 || c.panelVK > 254) c.panelVK = VK_INSERT;
     if (c.panelVK == c.triggerVK) c.panelVK = (c.triggerVK == VK_INSERT) ? VK_HOME : VK_INSERT;
 
+    // A WindowClass change via hot-reload must rebind: drop the class-found
+    // latch so the main loop's class re-poll picks up the new window.
+    const bool classChanged = (wcscmp(g_cfg.windowClass, c.windowClass) != 0);
     g_cfg = c;
+    if (classChanged) g_classBound = false;
     logf("config loaded: color=%02X%02X%02X tol=%d box=%d min=%d mode=%d",
          c.targetR, c.targetG, c.targetB, c.tolerance, c.sampleSize, c.minMatches, c.fireMode);
 }
@@ -236,7 +241,8 @@ static HWND g_hwnd = nullptr;
 
 static bool findGameWindow() {
     g_hwnd = FindWindowW(g_cfg.windowClass, nullptr);
-    if (!g_hwnd) g_hwnd = GetForegroundWindow(); // fallback: whatever is focused
+    g_classBound = (g_hwnd != nullptr);
+    if (!g_hwnd) g_hwnd = GetForegroundWindow(); // provisional: whatever is focused
     logf("window=%p", (void*)g_hwnd);
     return g_hwnd != nullptr;
 }
@@ -1371,6 +1377,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     ULONGLONG rngState = 0x9E3779B97F4A7C15ULL;
 
     DWORD lastCfgCheck = 0;
+    DWORD lastWndCheck = 0;
     FILETIME cfgWrite = {};
     DWORD cfgSize = 0;
     bool cfgSeeded = false;   // seen the ini at least once
@@ -1417,6 +1424,21 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         // Re-acquire the game window if it went away (game restart, or it
         // wasn't open yet at launch).
         if (!g_hwnd || !IsWindow(g_hwnd)) findGameWindow();
+
+        // Class re-poll: when the class window wasn't found (bot is on the
+        // foreground fallback, or a WindowClass hot-reload just unbound it),
+        // keep looking so the bot attaches the moment VALORANT appears — even
+        // if another app holds focus, and even while the panel is open (the
+        // ini hot-reload above is panel-gated; this is not).
+        if (!g_classBound && nowMs - lastWndCheck >= 500) {
+            lastWndCheck = nowMs;
+            const HWND cand = FindWindowW(g_cfg.windowClass, nullptr);
+            if (cand) {
+                g_hwnd = cand;
+                g_classBound = true;
+                logf("window bound (class): %p", (void*)cand);
+            }
+        }
 
         const bool trigDown = (GetAsyncKeyState(g_cfg.triggerVK) & 0x8000) != 0;
         const bool edge = trigDown && !prevTrig;
