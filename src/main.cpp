@@ -101,6 +101,7 @@ static Config g_cfg;
 static bool g_classBound = false;   // true once FindWindowW(class) has succeeded; gates the re-poll + rebinding on a WindowClass change (see findGameWindow / main loop)
 static std::wstring g_iniPath = L"RiotInput.ini";
 static FILE* g_log = nullptr;
+static ULONGLONG s_findTry = 0;   // throttles findGameWindow() re-acquisition while the game window is missing (see main loop)
 
 static void logf(const char* fmt, ...) {
     if (!g_cfg.logToFile || !g_log) return;
@@ -1422,8 +1423,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         }
 
         // Re-acquire the game window if it went away (game restart, or it
-        // wasn't open yet at launch).
-        if (!g_hwnd || !IsWindow(g_hwnd)) findGameWindow();
+        // wasn't open yet at launch). Throttled: while no window exists the
+        // pump can spin at ~1 kHz, and an unthrottled FindWindowW + log line
+        // per iteration floods the log file.
+        if ((!g_hwnd || !IsWindow(g_hwnd)) && GetTickCount64() - s_findTry >= 500) {
+            s_findTry = GetTickCount64();
+            findGameWindow();
+        }
 
         // Class re-poll: when the class window wasn't found (bot is on the
         // foreground fallback, or a WindowClass hot-reload just unbound it),
@@ -1469,10 +1475,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         }
 
         // Hotkey edge: toggle mode flips armed; both modes re-arm a finished
-        // burst on a fresh press (one burst per pull).
+        // burst on a fresh press (one burst per pull). Every press also rewinds
+        // burst state, so a pull mid-burst cancels it (toggle off) or rewinds
+        // to shot one (hold-mode re-press): a fresh pull always means a fresh
+        // full burst, never a stale remainder.
         if (edge) {
             if (g_cfg.fireMode == 1) armed = !armed;
             needRearm = false;
+            burstActive = false;
+            burstLeft = 0;
             logf("hotkey: armed=%d", armed ? 1 : 0);
         }
         if (g_cfg.fireMode == 0) armed = trigDown;
@@ -1510,7 +1521,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
                     burstLeft = g_cfg.burstCount;
                     burstNextShot = now; // first shot fires immediately
                 }
-                if (burstActive && now >= burstNextShot) {
+                // Gated on `armed`: disarming (toggle) or releasing the key
+                // (hold mode) must stop the pulses immediately — "off" means
+                // the clicks stop, not "the rest of the burst keeps firing".
+                if (burstActive && armed && now >= burstNextShot) {
                     fireButton(true);
                     Sleep(1);
                     fireButton(false);
