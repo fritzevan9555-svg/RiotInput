@@ -60,7 +60,7 @@ state (`IDLE` / `TARGET` / `FIRING` in green) plus the active fire mode.
 ## Quick start
 
 1. **Get the exe.** Download `RiotInput.exe` from the
-   [v1.2.5 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.2.5),
+   [v1.2.6 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.2.6),
    or take the prebuilt copy in this folder, or build it yourself (see below).
 2. **Set VALORANT to Windowed Fullscreen** (borderless). Exclusive Fullscreen
    bypasses DWM and GDI capture returns black frames — the single most common
@@ -72,15 +72,16 @@ state (`IDLE` / `TARGET` / `FIRING` in green) plus the active fire mode.
    settings panel and tune everything live.
 
 That's it. `RiotInput.ini` is **optional**: without it the bot runs entirely
-on built-in defaults. Add one next to the exe (it must be named
-`RiotInput.ini`) only when you want to tune values or hot-reload.
+on built-in defaults. Add one next to the exe — the sidecar follows the exe's
+basename, so `RiotInput.exe` reads `RiotInput.ini` and renamed copies read
+`<name>.ini` — only when you want to tune values or hot-reload.
 
 ## Settings panel
 
 Press **Insert** (configurable via `PanelVK`) to toggle a dark settings panel.
 It's a small tool window — no taskbar button, never steals focus — and the bot
 keeps running whether it's open or hidden. Everything you change applies
-*instantly* **and** is written back to `RiotInput.ini` (comments preserved),
+*instantly* **and** is written back to the ini (comments preserved),
 so your tuning survives a restart and the file always mirrors the UI.
 
 ![Settings panel](docs/img/panel.png)
@@ -103,10 +104,12 @@ so your tuning survives a restart and the file always mirrors the UI.
 | Log to file | on/off | Write `RiotInput.log` next to the exe (diagnostics) |
 | Fire button | LMB / RMB | Which mouse button the bot presses |
 | Trigger hotkey | any key | Click the field, press any key — done (capture mode) |
+| Micro-move | on/off | 1–2 count cursor nudge before each press (undone on release, net zero) — a pressed click never comes from a perfectly motionless cursor |
 | Tolerance | 0–765 | Per-pixel match budget: `\|dR\|+\|dG\|+\|dB\| ≤ Tolerance`. Higher = more forgiving |
 | Sample size | 1–63 (odd) | The NxN box sampled around the crosshair, shown as `9×9`. Bigger = more forgiving aim |
 | Min matches | 1–box² | Matching pixels needed to count as "target visible", shown as `3 / 81` |
-| Delay | 0–2000 ms | Target must stay visible this long before firing (debounce) |
+| Delay | 0–2000 ms | Extra wait on top of the reaction draw (debounce against flicker) |
+| Reaction | 0–600 ms | Mean human reaction latency drawn per target episode (right-skewed: 18% sd + slow tail). `0` = instant reflex |
 | Jitter | 0–500 ms | Random extra delay `0..N` ms added on top — humanisation *and* a stealth property (see below) |
 | Burst count | 0–40 | `0` = hold the button; `N` = pulse N shots per trigger pull |
 | Burst delay | 10–1000 ms | Spacing between burst shots |
@@ -157,15 +160,22 @@ Every poll, in order:
    (no flicker at the boundary) and a stealth property (no crisp machine
    threshold for a behavioural review to read). Auto-disabled at
    `MinMatches = 1`, where it would be meaningless.
-5. **Fire** — `SendInput` press/release. The press lands a jittered
-   `DelayMs + 0..JitterMs` after the target appears; the release holds a
-   jittered **1–12 ms** after the target is lost (real fingers linger; a
-   machine releases on the exact millisecond). The holdover is cancelled
-   instantly if the target re-acquires, and bypassed on alt-tab.
+5. **Fire** — `SendInput` press/release. The press waits a human reaction
+   draw (**mean `ReactionMs`, default 200 ms**, right-skewed: ~130–380 ms)
+   from the moment the bot is both armed and seeing the target, plus
+   `DelayMs` and `0..JitterMs`; the release holds a jittered **1–12 ms**
+   after the target is lost (real fingers linger; a machine releases on the
+   exact millisecond). The holdover is cancelled instantly if the target
+   re-acquires, and bypassed on alt-tab. Each press is preceded by a 1–2
+   count cursor micro-move and the matching release undoes it (net zero aim
+   change), so the click is accompanied by the tiny hand-settle movement
+   every real click has.
 
-Cadence: **~125 Hz idle, ~1 kHz only while armed/firing** — ordinary desktop
-composition traffic, not a suspicious fixed-rate sampler. Burst shots get
-0–3 ms of cadence jitter (no metronome-exact intervals).
+Cadence: **~25–45 Hz idle, ~60–125 Hz while armed, 1–4 ms only while
+actually firing/bursting** — the sleeps are jittered, so the GDI capture
+traffic is neither a metronome nor the ~1 kHz screen scanner it used to be,
+and the 200 ms reaction draw makes sub-frame polling pointless anyway. Burst
+shots get 0–3 ms of cadence jitter (no metronome-exact intervals).
 
 The bot auto-releases when the game window loses focus (alt-tab safe), and
 re-acquires the game window automatically if it goes away (game restart).
@@ -189,7 +199,7 @@ Preset palette (click the panel swatch to cycle): `#FF4655` VALORANT red →
 `#00FF87` green → `#FFD700` gold → `#00C8FF` cyan → `#FFFFFF` white →
 `#FF00FF` magenta.
 
-## Configuration reference (`RiotInput.ini`)
+## Configuration reference (`<exe-name>.ini`, shipped as `RiotInput.ini`)
 
 Optional. Hot-reloaded on save (max 2×/sec, two-read stability check so a
 half-written file is never loaded; paused while the panel is open).
@@ -202,15 +212,17 @@ half-written file is never loaded; paused while the panel is open).
 | `MinMatches` | Detection | `3` | Matching pixels needed to count as "target visible" (clamped to 1–box²) |
 | `RequireCenter` | Detection | `1` | Crosshair pixel itself must match. Set `0` if your crosshair is coloured |
 | `Mode` | Trigger | `1` | `1` = toggle, `0` = hold-to-fire |
-| `DelayMs` | Trigger | `0` | Target must stay visible this long before firing (debounce, 0–2000) |
-| `JitterMs` | Trigger | `10` | Random extra delay 0..N ms (humanisation + de-correlation). `0` = zero-latency fires |
+| `DelayMs` | Trigger | `0` | Extra wait after the reaction draw (debounce, 0–2000) |
+| `ReactionMs` | Trigger | `200` | Mean human reaction latency in ms (0–1000), drawn once per target episode from a right-skewed distribution (~130–380 ms at the default). `0` = instant reflex |
+| `JitterMs` | Trigger | `10` | Random extra delay 0..N ms on top of delay + reaction (humanisation + de-correlation) |
 | `FireWhileVisible` | Trigger | `0` | Keep firing while the colour stays in the box, even after release |
 | `BurstCount` | Trigger | `0` | `0` = hold; `N` = pulse N shots per trigger pull |
 | `BurstDelayMs` | Trigger | `90` | Spacing between burst shots (clamped 10–1000) |
 | `TriggerVK` | Input | `86` (V) | Hotkey virtual-key code. Common: 86=V, 88=X, 66=B, 17=Q, 16=E, 123=F12 |
 | `FireKey` | Input | `1` | `1` = left button, `2` = right button |
-| `HideInjected` | Input | `1` | `1` = a private mouse hook strips the injection markers off the bot's own events before other apps see them. `0` = leave `SendInput`'s marks intact (useful when debugging with a raw-input tool) |
+| `HideInjected` | Input | `1` | `1` = an on-demand private mouse hook (installed only during each injected batch) strips the injection markers off the bot's own events before other apps see them. `0` = leave `SendInput`'s marks intact (useful when debugging with a raw-input tool) |
 | `ShowRaw` | Input | `0` | `1` = a hidden window logs every raw-input mouse event to `RiotInput.log` (needs `LogToFile = 1`) — lets you verify the raw-input layer from the bot's own log |
+| `MicroMove` | Input | `1` | `1` = a 1–2 count cursor micro-move precedes each press and is undone on release (net zero). `0` = ghost clicks from a motionless cursor |
 | `WindowClass` | Target | `RiotWindowClass` | Default is correct for VALORANT |
 | `ShowOverlay` | Misc | `0` | `1` = status overlay; `0` = fully headless |
 | `OverlayX/Y` | Misc | `20/20` | Overlay position |
@@ -263,12 +275,12 @@ exe. The prebuilt binary in this folder is exactly this:
 
 ```text
 SHA-256 (RiotInput.exe):
-aa8a6450ebb5bcedf7a4ec8e509afa6235e044bd1406d825b5492f48fd21690f
+d8cf0ce03fe0be359702dc43e24fa0ff77d9310f7cea7e7cb2c496f872863f25
 ```
 
 Verify with `shasum -a 256 RiotInput.exe` (macOS/Linux) or
 `certutil -hashfile RiotInput.exe SHA256` (Windows). The same hash is
-published as the v1.2.5 release asset digest — the binary you download is
+published as the v1.2.6 release asset digest — the binary you download is
 provably the binary that passed the test suite. The MSVC/MinGW paths produce
 functionally identical but byte-different exes (different toolchains).
 
@@ -281,42 +293,91 @@ functionally identical but byte-different exes (different toolchains).
 | DLL injection into `valorant.exe` | **None** |
 | Handles into the game process (`OpenProcess`) | **Zero** — only `FindWindow` + `GetDC` on the HWND |
 | Module/PE scans of the game | N/A — the game is never scanned |
-| Named kernel objects | One plain mutex (`Local\RiotInputSync`) — no tool-identifying name |
+| Named kernel objects | **None** — no mutex or other named object is left behind. The single-instance check walks a transient process snapshot and closes it immediately, so the kernel object namespace has zero entries from the bot |
 | Windows | Optional overlay (class `RiotOverlayClass`) and settings panel (class `RiotSettingsClass`) — both empty-titled, tool windows, click-through/non-intrusive. With `ShowRaw = 1`, also a hidden raw-input diagnostic window (class `RiotInputClass`, never shown) |
-| Screen reads | One cached-DC GDI `BitBlt` of a 9×9 px region; **~125 Hz idle, ~1 kHz only while armed/firing** — ordinary desktop composition traffic |
-| Input | `SendInput` + one private `WH_MOUSE_LL` hook that strips the injection marks off the bot's own events: downstream consumers (game, overlays, any AC input monitor) see flags `0` / `dwExtraInfo = 0`, byte-identical to a generic USB mouse. The one residual tell is raw input's `hDevice == NULL` — the system's own injected stamp, erasable only by a driver |
+| Screen reads | One cached-DC GDI `BitBlt` of a 9×9 px region; **~25–45 Hz idle, ~60–125 Hz while armed, 1–4 ms only while firing/bursting** — jittered: no fixed-rate metronome; with a ~200 ms reaction draw the old ~1 kHz armed poll bought nothing (see below) |
+| Input | `SendInput` + a private `WH_MOUSE_LL` hook installed **only for the duration of each injected batch** (a few ms) and then removed: no global hook exists between clicks, and while it does exist it is newest in the chain. Downstream consumers (game, overlays, any AC input monitor below the hook) see flags `0` / `dwExtraInfo = 0`, byte-identical to a generic USB mouse. Each press: a 1–2 count cursor micro-move, the press, and on release the opposite move (net zero). The headline residual tell is raw input's `hDevice == NULL` — the system's own injected stamp, erasable only by a driver (full inventory below) |
 | Console | None — GUI subsystem, no console window |
 
-Even the tool's identifier strings — the `Local\RiotInputSync` mutex, the
-`RiotOverlayClass` / `RiotSettingsClass` window classes — never exist as
-literals in the exe: they are stored XOR-encoded and decoded onto the stack at
-use time, so a `strings` scan of the binary reveals no tool-identifying names
-(just the generic `RiotInput` product metadata, which reads as ordinary Riot
-software anyway).
+Even the tool's identifier strings — the default target class
+`RiotWindowClass` and the `RiotOverlayClass` / `RiotSettingsClass` /
+`RiotInputClass` window classes — never exist as literals in the exe: they are
+stored XOR-encoded and decoded onto the stack at use time, so a `strings` scan
+of the binary reveals no tool-identifying window-class names (just the generic
+`RiotInput` product metadata, which reads as ordinary Riot software anyway).
+Config and log paths are built from the exe's own basename at runtime (only
+`.ini`/`.log` suffixes live in the image). The XOR protects the **on-disk
+image only** — once a window is created its class is plaintext to the window
+manager. Set `ShowOverlay = 0` / `ShowPanel = 0` to leave zero window classes
+registered. Single-instance needs no named mutex: the process snapshot is read
+and closed before the main loop starts, leaving nothing in the object namespace.
 
-Fire timing is deliberately **de-correlated** from target visibility, so a
-behavioural review can't read the automation off a perfect correlation: the
-press lands a jittered `JitterMs` (default 10) after the target appears, the
-release holds a jittered 1–12 ms after the target is lost (real fingers
-linger; a machine releases on the exact millisecond), the visible↔lost
-decision carries 1–2 px of threshold hysteresis (the edge smears across a
-few match counts instead of flipping on one fixed bar), and burst shots get
-0–3 ms of cadence jitter (no metronome-exact intervals). The random stream
-behind all of it is re-seeded from the system tick counter on every launch,
-so two recordings of the bot never replay the same timing fingerprint. Set
-`JitterMs = 0` if you want zero-latency fires and don't care about the tell.
+Fire timing is deliberately **humanised and de-correlated** from target
+visibility, so neither a correlation review nor a reaction-time histogram can
+read the automation off it: the press waits a drawn human reaction latency —
+mean `ReactionMs` (default 200 ms), right-skewed (~130–380 ms: 18% sd bell plus
+an 8% slow tail), sampled once per target episode, not a 0–10 ms machine
+reflex — then `0..JitterMs` of extra noise. The release holds a jittered 1–12
+ms after the target is lost (real fingers linger; a machine releases on the
+exact millisecond), the visible↔lost decision carries 1–2 px of threshold
+hysteresis, burst shots get 0–3 ms of cadence jitter, and every press is
+accompanied by a 1–2 count cursor micro-move (undone on release, net zero) so
+clicks never come from a perfectly motionless cursor. The random stream behind
+all of it is re-seeded from the system tick counter on every launch, so two
+recordings of the bot never replay the same timing fingerprint. Set
+`ReactionMs = 0` and `JitterMs = 0` if you want an instant machine trigger and
+don't care about the tell.
 
-The only artifacts a paranoid AC could see: a normal usermode process exists,
-and raw-input events carry `hDevice == NULL` — the raw layer's own "this came
-from `SendInput`" stamp, which no user-mode API rewrites (only a virtual
-driver could). Every layer above that is clean: the bot's private mouse hook
-clears `LLMHF_INJECTED` and zeroes its `dwExtraInfo` tag before the rest of
-the chain runs, so the game, overlay tools and any input monitor see a click
-byte-identical to hardware (flags `0`, extraInfo `0`, real cursor position in
-`dx`/`dy` — no synthetic "(0,0) click" artifact either; the cursor itself never
-moves). Hook-chain order is the one uncontrollable detail: consumers that run
-*above* the bot's hook in the chain see the marks, consumers below see clean
-events. Set `HideInjected = 0` to disable the hook.
+On the hook's downstream side every layer is clean: the bot's private mouse
+hook is installed just before each injected batch, clears `LLMHF_INJECTED` and
+zeroes its `dwExtraInfo` tag, then is removed as soon as the batch has passed
+it — so the game, overlay tools and any input monitor below the hook see a
+click byte-identical to hardware (flags `0`, extraInfo `0`, real cursor
+position in `dx`/`dy` — no synthetic "(0,0) click" artifact either, and the
+companion micro-move is stripped the same way). Between clicks no
+`WH_MOUSE_LL` hook from the bot exists at all. Set `HideInjected = 0` to
+disable the hook.
+
+### Residual tells (the honest inventory)
+
+User mode cannot erase these; each is a deliberate trade, not an oversight:
+
+- **Raw input `hDevice == NULL` — the headline residual.** `WM_INPUT` /
+  `RAWINPUTHEADER` carries no device handle because that is where the kernel
+  stamps `SendInput` input. Only a virtual HID driver could supply one —
+  deliberately rejected as a bigger detection surface than the field. The
+  kernel input queue still knows the event was injected (injected flag,
+  `hDevice` NULL); the user-mode layers after the hook are what reads clean.
+  This is the one item that cannot even be narrowed to a short window —
+  every other item below is a matter of what exists, or when, not an
+  injection mark.
+- **Hook-chain ordering (now a tiny window).** Because the hook is installed
+  immediately before each injected batch, it is the newest hook in the chain
+  and sits above every hook already installed (Vanguard's included); only a
+  consumer that installs its hook in the same few-ms window mid-batch could
+  sit above the bot's and still see `flags = 0x1` + the bot's private
+  `dwExtraInfo` tag (drawn per run, never a static constant). That race is
+  narrow, not impossible.
+- **The global hook exists — briefly.** Between clicks no `WH_MOUSE_LL` hook
+  from the bot exists. During each injected batch (a few ms) a kernel-side AC
+  can still see one in the system hook chain if it samples exactly then; and
+  only for that instant does every mouse event take a callback into
+  `RiotInput.exe` (the old between-click callback/stall exposure is gone,
+  though a stall inside that drain window still risks a hook timeout).
+- **The process exists and is a process.** `RiotInput.exe` is enumerable by
+  name and path, with an unsigned PE, `VERSIONINFO` (`RiotInput`, v1.2.6), a
+  release build timestamp, the decoded `RiotWindowClass` target in memory, and
+  `<exe-name>.ini` / `<exe-name>.log` sidecars when present (`RiotInput.ini` /
+  `RiotInput.log` for the shipped name). Renaming the exe renames its sidecars
+  and changes the process name; the no-driver/no-injection choice is what
+  makes the process itself unavoidable.
+- **The transient single-instance scan.** At startup only, the bot opens a
+  Toolhelp process snapshot to see if another process already has its exe
+  basename, then closes it. No named kernel object survives — this is no
+  longer a live-object residual; the only trade is that the single-instance
+  check is by exe filename rather than a mutex.
+
+Process-level visibility is unavoidable for any user-mode tool.
 
 ### The threat model, stated plainly
 
@@ -325,7 +386,7 @@ process**. It does not meaningfully inspect other user-mode PEs on the
 system. This bot sits entirely outside those three surfaces: it loads no
 driver, injects nothing, and opens no handle into `valorant.exe` — it reads
 the composited screen through the window DC and writes clicks through
-`SendInput` behind one private mouse hook, exactly like every overlay, macro
+`SendInput` behind a per-injection private mouse hook, exactly like every overlay, macro
 tool and remote-desktop client on your machine. The runtime surface backs this
 up: zero `OpenProcess`, zero thread enumeration, zero COM, zero registry, zero
 network, zero `RegisterHotKey`, zero `timeBeginPeriod`; the sole
@@ -352,7 +413,7 @@ disarms the trigger.)
 - **Misses targets** → raise `Tolerance`, raise `SampleSize`, lower
   `MinMatches`, or set `RequireCenter = 0`.
 - **Bot doesn't start** → a second instance exits **silently** by design
-  (single-instance mutex) — check Task Manager. If it was launched before
+  (single-instance basename check) — check Task Manager. If it was launched before
   VALORANT it just waits; the overlay stays IDLE until the game appears.
 - **Fires when alt-tabbed** → it auto-releases when the game window loses
   focus; make sure nothing else steals focus.
@@ -364,9 +425,11 @@ disarms the trigger.)
 ## Footguns (the honest ones)
 
 - `SendInput` marks input as *injected*, and this bot erases that mark
-  everywhere user mode can reach: a private `WH_MOUSE_LL` hook clears
+  everywhere user mode can reach: a private `WH_MOUSE_LL` hook installed only
+  for the duration of each injected batch clears
   `LLMHF_INJECTED` / `LLMHF_LOWER_IL_INJECTED` and zeroes its private
-  `dwExtraInfo` tag before any other hook or message consumer sees the event.
+  `dwExtraInfo` tag before any other hook or message consumer sees the event,
+  then removes itself.
   What it cannot erase is `RAWINPUTHEADER.hDevice == NULL` — the raw-input
   layer's own injected stamp. Giving injected events a real device handle
   needs a virtual driver, which is a *bigger* detection surface than the

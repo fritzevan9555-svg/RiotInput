@@ -7,8 +7,9 @@
 //      HWND. Vanguard's kernel driver looks for drivers, injected modules and
 //      suspicious game-process handles; this process offers it none of those.
 //    - Input via SendInput, then de-marked: every injected event carries a
-//      private dwExtraInfo tag, and one WH_MOUSE_LL hook rewrites the tag away
-//      (flags -> 0, extraInfo -> 0) so every consumer downstream of the hook —
+//      private per-run dwExtraInfo tag, and a WH_MOUSE_LL hook (installed only
+//      for the duration of each injected batch, then removed) rewrites the
+//      tag away (flags -> 0, extraInfo -> 0) so every consumer downstream of the hook —
 //      other hooks, GetMessageExtraInfo, the message queue — sees a click
 //      byte-identical to one from a generic USB mouse. Events still carry the
 //      real cursor position, so no (0,0) artifact rides along either. The one
@@ -16,26 +17,29 @@
 //      (the system's own "this came from SendInput" stamp; only a driver could
 //      give injected events a device handle). ShowRaw = 1 adds a hidden
 //      window that logs the raw-input stream so the layer can be verified.
-//    - Generic, plausible names (mutex, window class, empty window title) —
-//      and not even as literals: the tool's own identifiers are XOR-decoded
-//      at runtime, so no "Riot…" string that real Riot binaries lack sits in
-//      the image (the Riot-named strings that remain are exactly the ones
-//      real Riot files also contain). Idle cadence is a light ~125 Hz poll;
-//      it only ramps to ~1 kHz while armed/firing. Build output is
-//      GUI-subsystem: no console, double-click to run.
-//    - Fire timing is de-correlated from target visibility: a jittered onset
-//      (JitterMs, default 10), a jittered release holdover (1-12 ms),
-//      threshold hysteresis on the match count (the visible<->lost edge smears
-//      across 1-2 px instead of flipping on one fixed bar) and 0-3 ms of
-//      burst-cadence jitter stop "button-down == target-appears" /
-//      "button-up == target-lost" / "every transition at the same pixel count"
-//      from being perfect correlations — the tells a behavioural review reads.
+//    - Clicks read like a hand, not a machine: the press waits a drawn human
+//      reaction latency (ReactionMs, default 200 ms, right-skewed — not a flat
+//      few-ms offset), every press is preceded by a 1-2 count cursor
+//      micro-move and the matching release undoes it (net zero), and the
+//      release holds a jittered 1-12 ms. Threshold hysteresis on the match
+//      count smears the visible<->lost edge across 1-2 px, 0-3 ms of
+//      burst-cadence jitter stops metronome bursts, and the whole timing
+//      stream is re-seeded from the tick counter on every launch.
+//    - Generic, plausible names (XOR-decoded window class, empty window title)
+//      and no named kernel object at all; not even as literals: the tool's own
+//      identifiers are XOR-decoded at runtime, so no "Riot…" string that real
+//      Riot binaries lack sits in the image (the Riot-named strings that remain
+//      are exactly the ones real Riot files also contain). Idle cadence is a light ~25-45 Hz poll,
+//      ~60-120 Hz while armed, and tight (1-4 ms) only while firing — the
+//      sleep offsets are jittered so there is no fixed-rate sampler
+//      fingerprint. Build output is GUI-subsystem: no console, double-click
+//      to run.
 //
 //  STEALTH FLOOR (passes 8–10, verified): the PE carries six MSVC-layout
 //    sections (.text/.rdata/.data/.pdata/.reloc/.rsrc — no .tls), a clean
-//    VERSIONINFO + manifest, an all-legit 168-function import table (lighter
-//    than the monolithic python312.dll's 361), one generic mutex, one thread,
-//    and SendInput + one private mouse-hook input. DllCharacteristics 0x8160, COFF file chars
+//    VERSIONINFO + manifest, an all-legit 171-function import table (lighter
+//    than the monolithic python312.dll's 361), no named kernel objects, one
+//    thread, and SendInput + a per-injection private mouse hook. DllCharacteristics 0x8160, COFF file chars
 //    0x0022, linker 14.43 and every section characteristic byte match an
 //    MSVC-linked reference EXE exactly. For Vanguard's kernel driver — which
 //    sees drivers, injected modules and game-process handles — this process is
@@ -70,6 +74,7 @@
 #endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <tlhelp32.h>
 
 #include <cctype>
 #include <cmath>
@@ -99,7 +104,7 @@
 #endif
 
 // ---------------------------------------------------------------------------
-//  Config — every runtime value lives in RiotInput.ini next to the exe.
+//  Config — every runtime value lives in <exe-name>.ini next to the exe.
 //  Hot-reloaded when the file's last-write time changes. No restart needed.
 // ---------------------------------------------------------------------------
 struct Config {
@@ -113,11 +118,15 @@ struct Config {
     // [Trigger]
     int  fireMode = 1;       // 1 = toggle, 0 = hold-to-fire
     int  delayMs = 0;        // target must be visible this long before firing
-    int  jitterMs = 10;      // extra random 0..jitterMs on top of delay —
-                             // nonzero by default so the fire-onset never
-                             // coincides exactly with target-onset (a
-                             // correlation tell); 10 ms is sub-frame and
-                             // imperceptible in play
+    int  reactionMs = 200;   // human reaction latency: mean ms from "armed and
+                             // target visible" to press. Drawn once per
+                             // episode from a right-skewed distribution
+                             // (18% sd + 8% slow tail), so the press lands
+                             // ~130-380 ms — the human 150-250 ms band plus
+                             // its long tail. 0 = instant (machine) trigger
+    int  jitterMs = 10;      // extra random 0..jitterMs on top of delay +
+                             // reaction — nonzero by default so the onset
+                             // never equals a single crisp value
     bool fireWhileVisible = false;
     int  burstCount = 0;     // 0 = hold button; N = N shots per trigger pull
     int  burstDelayMs = 90;
@@ -125,13 +134,16 @@ struct Config {
     // [Input]
     int  triggerVK = 'V';    // hotkey virtual-key code (default V = 86)
     int  fireKey = 1;        // 1 = left mouse button, 2 = right
-    int  hideInjected = 1;   // 1 = LL hook strips the injection markers off the
-                             // bot's own events before anyone else sees them
+    int  hideInjected = 1;   // 1 = an on-demand LL hook strips the injection
+                             // markers off the bot's own events before anyone else sees them
     int  showRaw = 0;        // 1 = hidden window logs every raw-input mouse
                              // event (needs LogToFile = 1 to write anywhere)
+    bool microMove = true;   // 1 = 1-2 count cursor micro-move before each press
+                             // (undone on release, net zero — real hands never
+                             // click from a perfectly motionless cursor)
 
     // [Target]
-    wchar_t windowClass[64] = L"RiotWindowClass";
+    wchar_t windowClass[64] = {}; // default "RiotWindowClass", XOR-decoded at loadConfig
 
     // [Misc]
     bool showOverlay = false;  // headless default; ShowOverlay = 1 in the ini shows it
@@ -143,7 +155,7 @@ struct Config {
 
 static Config g_cfg;
 static bool g_classBound = false;   // true once FindWindowW(class) has succeeded; gates the re-poll + rebinding on a WindowClass change (see findGameWindow / main loop)
-static std::wstring g_iniPath = L"RiotInput.ini";
+static std::wstring g_iniPath; // <exe-stem>.ini next to the exe, set in loadConfig
 static FILE* g_log = nullptr;
 static ULONGLONG s_findTry = 0;   // throttles findGameWindow() re-acquisition while the game window is missing (see main loop)
 
@@ -160,14 +172,16 @@ static int clampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi :
 
 // --- runtime identifier decoding ------------------------------------------------
 // The bot's own kernel-object and window-class identifiers used to live in
-// .rdata as plain UTF-16LE literals — five strings no real Riot binary
-// contains, i.e. free fingerprints for a static string scan. They are now
+// .rdata as plain UTF-16LE literals — strings no real Riot binary contains,
+// i.e. free fingerprints for a static string scan. They are now
 // stored XOR-encoded (every byte carries the same key, so the blobs read as
 // unstructured data) and reconstructed into stack buffers at the moment of
 // use; the literals exist in memory only while a name is being consumed.
-// The remaining "Riot" literals are kept deliberately: RiotWindowClass,
-// RiotInput.ini/.log and the manifest name are strings real Riot files also
-// carry, so they blend in instead of standing out.
+// This includes the default target class (RiotWindowClass) and window classes.
+// The config and log paths are derived from the exe's own basename at runtime,
+// so the image carries only the ".ini"/".log" suffixes, not a tool-named
+// filename. Single-instance detection uses a transient process snapshot with
+// no named kernel object at all (nothing left in the object namespace).
 #define IDENT_KEY 0xA7
 
 static const unsigned char s_ovlClsA[] = { /* "RiotOverlayClass" */
@@ -194,11 +208,10 @@ static const unsigned char s_rawClsB[] = { /* "RiotInputClass2" */
     0xF5, 0xA7, 0xCE, 0xA7, 0xC8, 0xA7, 0xD3, 0xA7, 0xEE, 0xA7, 0xC9, 0xA7,
     0xD7, 0xA7, 0xD2, 0xA7, 0xD3, 0xA7, 0xE4, 0xA7, 0xCB, 0xA7, 0xC6, 0xA7,
     0xD4, 0xA7, 0xD4, 0xA7, 0x95, 0xA7 };
-static const unsigned char s_mtxName[] = { /* "Local\RiotInputSync" */
-    0xEB, 0xA7, 0xC8, 0xA7, 0xC4, 0xA7, 0xC6, 0xA7, 0xCB, 0xA7, 0xFB, 0xA7,
-    0xF5, 0xA7, 0xCE, 0xA7, 0xC8, 0xA7, 0xD3, 0xA7, 0xEE, 0xA7, 0xC9, 0xA7,
-    0xD7, 0xA7, 0xD2, 0xA7, 0xD3, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7,
-    0xC4, 0xA7 };
+static const unsigned char s_winCls[] = { /* "RiotWindowClass" */
+    245, 167, 206, 167, 200, 167, 211, 167, 240, 167,
+    206, 167, 201, 167, 195, 167, 200, 167, 208, 167,
+    228, 167, 203, 167, 198, 167, 212, 167, 212, 167 };
 
 // noinline keeps the decoder opaque to the optimizer. Left free to fold, clang
 // constant-propagates the loop and emits the decoded names as .rdata constants
@@ -295,13 +308,19 @@ static void createPanel();
 static void inputStealthSync();
 
 static void loadConfig() {
-    wchar_t exePath[MAX_PATH];
+    // Config/log names follow the exe's own basename (RiotInput.ini/.log for
+    // the shipped name), so no tool-named filename literal rides in the image
+    // and renaming the exe renames its sidecar files too.
+    wchar_t exePath[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-    std::wstring dir(exePath);
-    size_t slash = dir.find_last_of(L"\\/");
-    g_iniPath = (slash == std::wstring::npos)
-                    ? std::wstring(L"RiotInput.ini")
-                    : dir.substr(0, slash) + L"\\RiotInput.ini";
+    std::wstring exe(exePath);
+    size_t slash = exe.find_last_of(L"\\/");
+    std::wstring dir = (slash == std::wstring::npos) ? std::wstring() : exe.substr(0, slash);
+    std::wstring stem = exe.substr(slash == std::wstring::npos ? 0 : slash + 1);
+    size_t dot = stem.find_last_of(L'.');
+    if (dot != std::wstring::npos && dot > 0) stem = stem.substr(0, dot);
+    if (stem.empty()) stem = L"app";
+    g_iniPath = (dir.empty() ? std::wstring() : dir + L"\\") + stem + L".ini";
 
     bool haveIni = parseIniFile(); // missing file -> all defaults
     Config c;
@@ -317,6 +336,7 @@ static void loadConfig() {
 
     c.fireMode = haveIni ? (iniInt("Trigger", "Mode", c.fireMode) != 0 ? 1 : 0) : c.fireMode;
     c.delayMs = clampInt(haveIni ? iniInt("Trigger", "DelayMs", c.delayMs) : c.delayMs, 0, 2000);
+    c.reactionMs = clampInt(haveIni ? iniInt("Trigger", "ReactionMs", c.reactionMs) : c.reactionMs, 0, 1000);
     c.jitterMs = clampInt(haveIni ? iniInt("Trigger", "JitterMs", c.jitterMs) : c.jitterMs, 0, 500);
     c.fireWhileVisible = haveIni ? iniInt("Trigger", "FireWhileVisible", c.fireWhileVisible ? 1 : 0) != 0 : c.fireWhileVisible;
     c.burstCount = clampInt(haveIni ? iniInt("Trigger", "BurstCount", c.burstCount) : c.burstCount, 0, 40);
@@ -327,11 +347,17 @@ static void loadConfig() {
     c.fireKey = haveIni ? (iniInt("Input", "FireKey", c.fireKey) == 2 ? 2 : 1) : c.fireKey;
     c.hideInjected = haveIni ? (iniInt("Input", "HideInjected", c.hideInjected) != 0 ? 1 : 0) : c.hideInjected;
     c.showRaw = haveIni ? (iniInt("Input", "ShowRaw", c.showRaw ? 1 : 0) != 0 ? 1 : 0) : c.showRaw;
+    c.microMove = haveIni ? iniInt("Input", "MicroMove", c.microMove ? 1 : 0) != 0 : c.microMove;
 
-    std::string cls = haveIni ? iniStr("Target", "WindowClass", "RiotWindowClass") : std::string("RiotWindowClass");
-    if (cls.empty()) cls = "RiotWindowClass";
-    if (cls.size() > 63) cls = cls.substr(0, 63);
-    MultiByteToWideChar(CP_ACP, 0, cls.c_str(), (int)cls.size(), c.windowClass, 64);
+    decodeIdent(c.windowClass, sizeof(c.windowClass) / sizeof(c.windowClass[0]),
+                s_winCls, sizeof(s_winCls));
+    std::string cls = haveIni ? iniStr("Target", "WindowClass", "") : std::string();
+    if (!cls.empty()) {
+        if (cls.size() > 63) cls = cls.substr(0, 63);
+        wchar_t tmp[64] = {};
+        int n = MultiByteToWideChar(CP_ACP, 0, cls.c_str(), (int)cls.size(), tmp, 63);
+        if (n > 0) { tmp[n] = 0; wcscpy(c.windowClass, tmp); }
+    }
     c.windowClass[63] = 0;
 
     c.showOverlay = haveIni ? iniInt("Misc", "ShowOverlay", c.showOverlay ? 1 : 0) != 0 : c.showOverlay;
@@ -358,7 +384,7 @@ static void loadConfig() {
     // is safe even though the panel and wWinMain also drive them.
     panelSetOverlay(g_cfg.showOverlay);
     panelSetLog(g_cfg.logToFile);
-    // The injection-marker hook and the raw-input window follow their two
+    // The raw-input window and the on-demand hook teardown follow their
     // [Input] keys on every load path too — same idempotent contract.
     inputStealthSync();
     // ShowPanel is hot-reloadable too: an ini edit that turns it on summons the
@@ -647,12 +673,13 @@ static bool sampleTarget(int& matches, bool& vis) {
 //       device handle see a device that exists in no enumeration.
 //
 //  The flag is the one we can rewrite, and this section rewrites it. Every
-//  event the bot injects carries a private dwExtraInfo tag no real device
-//  produces; the WH_MOUSE_LL hook below runs on every mouse event in the
-//  system, and for tagged events it clears the injection bits and zeroes the
-//  tag BEFORE calling the rest of the chain. Downstream of the hook — other
-//  hooks, GetMessageExtraInfo, the posted messages — the bot's click is then
-//  byte-identical to a generic USB mouse click: flags 0, extraInfo 0, same
+//  event the bot injects carries a private per-run dwExtraInfo tag no real
+//  device produces; the WH_MOUSE_LL hook below is installed just before each
+//  injected batch (so it is newest/topmost in the chain) and removed once the
+//  batch has passed it. For tagged events it clears the injection bits and
+//  zeroes the tag BEFORE calling the rest of the chain. Downstream of the hook
+//  — other hooks, GetMessageExtraInfo, the posted messages — the bot's click is
+//  then byte-identical to a generic USB mouse click: flags 0, extraInfo 0, same
 //  message shape. The tag never leaves this process; it is a private handshake
 //  between fireButton and the hook.
 //
@@ -666,32 +693,85 @@ static bool sampleTarget(int& matches, bool& vis) {
 //  this layer can be verified from the bot's own log instead of an external
 //  raw-input tool.
 //
-//  The event carries the real cursor position in dx/dy: without
+//  The button event carries the real cursor position in dx/dy: without
 //  MOUSEEVENTF_MOVE/ABSOLUTE the system ignores those fields, but leaving
 //  them 0 lets some input-stack layers synthesize a click "at (0,0)" — a
-//  software tell. Zero cost to fill them; the cursor itself never moves.
-//  (keybd_event was dropped long ago: SendInput is the modern path and one
-//  input API in the import table is a smaller artifact than two.)
+//  software tell. Zero cost to fill them. The cursor no longer sits still
+//  through a click either: fireButton sends a 1-2 count micro-move just
+//  before the press and the opposite move after the release (net zero), so
+//  the click is accompanied by the tiny hand-settle movement every real
+//  click has. (keybd_event was dropped long ago: SendInput is the modern
+//  path and one input API in the import table is a smaller artifact than two.)
 // ---------------------------------------------------------------------------
 
-// Private tag. "RIOT" as big-endian ASCII — if the hook somehow never ran and
-// the tag leaked into a trace, it would read as a plausible device/driver
-// marker rather than a random constant. Nothing in the wild produces it.
-#define INPUT_TAG 0x52494F54u
+// Private per-run tag: drawn from the boot tick at startup, so no static
+// "RIOT" immediate exists in the image and a tag that leaks (hook not yet
+// active, or another hook above the bot's) is not constant across runs.
+// Always nonzero so it can never collide with a hardware event's 0 extraInfo.
+static DWORD g_inputTag = 0;
 
 static HHOOK g_llHook = nullptr;
+static volatile LONG g_hookPending = 0; // tagged events sent but not yet seen by hook
 
 static LRESULT CALLBACK mouseStealthHook(int code, WPARAM w, LPARAM l) {
     if (code == HC_ACTION) {
         MSLLHOOKSTRUCT* mh = (MSLLHOOKSTRUCT*)l;
-        if (mh->dwExtraInfo == INPUT_TAG) {
+        if (g_inputTag && mh->dwExtraInfo == g_inputTag) {
             // Strip the injection marks; zero the private tag so the event
             // leaves the chain looking exactly like hardware input.
             mh->flags &= ~(LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED);
             mh->dwExtraInfo = 0;
+            if (g_hookPending > 0) InterlockedDecrement(&g_hookPending);
         }
     }
     return CallNextHookEx(g_llHook, code, w, l);
+}
+
+// The hook is installed only for the duration of one fireButton() batch (a
+// press + micro-move, or a release + undo). Between clicks no WH_MOUSE_LL
+// exists in the system hook chain at all; while it does, it was installed
+// after every existing hook (including Vanguard's) so it sits on top and
+// strips the marks before the rest of the chain sees them.
+static bool hookBegin() {
+    if (!g_cfg.hideInjected) return false;
+    if (!g_llHook) {
+        g_hookPending = 0;
+        g_llHook = SetWindowsHookExW(WH_MOUSE_LL, mouseStealthHook,
+                                     GetModuleHandleW(nullptr), 0);
+        if (!g_llHook) {
+            logf("input: LL hook install failed (err=%lu)", GetLastError());
+            return false;
+        }
+    }
+    return true;
+}
+
+static void hookSend(INPUT& in) {
+    if (g_llHook) InterlockedIncrement(&g_hookPending);
+    const UINT r = SendInput(1, &in, sizeof(INPUT));
+    if (g_llHook && r != 1) InterlockedDecrement(&g_hookPending);
+}
+
+static void hookEnd() {
+    if (!g_llHook) return;
+    // Low-level hook callbacks are delivered through the installing thread's
+    // message queue. Pump non-destructively (PM_NOREMOVE) until every tagged
+    // event we sent has passed the hook, then tear the hook down. If the
+    // drain somehow times out, leave it installed (marks stay stripped) and
+    // try again on the next event rather than dropping a click un-stripped.
+    const ULONGLONG start = GetTickCount64();
+    while (g_hookPending > 0 && GetTickCount64() - start < 100) {
+        MSG m;
+        PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE);
+        Sleep(0);
+    }
+    if (g_hookPending <= 0) {
+        UnhookWindowsHookEx(g_llHook);
+        g_llHook = nullptr;
+    } else {
+        logf("input: hook drain timeout (pending=%ld), leaving installed",
+             (long)g_hookPending);
+    }
 }
 
 // Raw-input diagnostic window (ShowRaw = 1): logs every mouse event the system
@@ -751,17 +831,16 @@ static void destroyRawWnd() {
 }
 
 // Idempotent live-effect sync (loadConfig calls it on EVERY load path, like
-// panelSetOverlay/panelSetLog): the hook and the raw window follow their ini
-// keys without a restart.
+// panelSetOverlay/panelSetLog): the raw window follows its ini key without a
+// restart; the on-demand hook is dropped immediately if HideInjected is turned
+// off mid-session.
 static void inputStealthSync() {
-    // 1) The marker-stripping hook.
-    if (g_cfg.hideInjected && !g_llHook) {
-        g_llHook = SetWindowsHookExW(WH_MOUSE_LL, mouseStealthHook,
-                                     GetModuleHandleW(nullptr), 0);
-        if (!g_llHook) logf("input: LL hook install failed (err=%lu)", GetLastError());
-    } else if (!g_cfg.hideInjected && g_llHook) {
+    // 1) The marker-stripping hook is per-injection (see fireButton/hookBegin),
+    // so normally none is installed here; only clean up if it was disabled.
+    if (!g_cfg.hideInjected && g_llHook) {
         UnhookWindowsHookEx(g_llHook);
         g_llHook = nullptr;
+        g_hookPending = 0;
     }
     // 2) The raw-input diagnostic window.
     if (g_cfg.showRaw && !g_rawWnd) {
@@ -799,7 +878,42 @@ static void inputStealthSync() {
     }
 }
 
-static void fireButton(bool down) {
+// --- micro-movement ---------------------------------------------------------
+// A real hand is never perfectly still: a click is normally accompanied by a
+// count or two of cursor movement as the hand settles on the button. Without
+// it the bot's clicks are ghost clicks — button events from a cursor that
+// never moves. Every press is preceded by a 1-2 count relative MOVE (tagged
+// like the button events, so the LL hook strips its injected flags too) and
+// the matching release is followed by the opposite MOVE: net aim change zero,
+// so repeated shots never drift the crosshair.
+static bool s_microHeld = false;
+static int  s_microDx = 0, s_microDy = 0;
+
+static int microAxis(ULONGLONG& rng) {
+    rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
+    DWORD r = (DWORD)((rng >> 33) % 1000);
+    if (r < 380) return 0;                       // 38%: still on this axis
+    int mag = ((r / 10) % 6 == 0) ? 2 : 1;       // ~1/6 of moving draws: 2 counts
+    return (r & 1) ? -mag : mag;
+}
+
+static void fireButton(bool down, ULONGLONG& rng) {
+    const bool hooked = hookBegin();
+    if (down && g_cfg.microMove && !s_microHeld) {
+        int dx = microAxis(rng), dy = microAxis(rng);
+        if (dx == 0 && dy == 0) {                // never a zero-move click
+            rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
+            dx = ((rng >> 33) & 1) ? 1 : -1;
+        }
+        INPUT mv = {};
+        mv.type = INPUT_MOUSE;
+        mv.mi.dx = dx;
+        mv.mi.dy = dy;
+        mv.mi.dwFlags = MOUSEEVENTF_MOVE;
+        mv.mi.dwExtraInfo = g_inputTag;
+        hookSend(mv);
+        s_microDx = dx; s_microDy = dy; s_microHeld = true;
+    }
     INPUT in = {};
     in.type = INPUT_MOUSE;
     in.mi.dwFlags = (g_cfg.fireKey == 2)
@@ -809,8 +923,46 @@ static void fireButton(bool down) {
     GetCursorPos(&pt);
     in.mi.dx = pt.x;
     in.mi.dy = pt.y;
-    in.mi.dwExtraInfo = INPUT_TAG; // private handshake; the hook consumes it
-    SendInput(1, &in, sizeof(INPUT));
+    in.mi.dwExtraInfo = g_inputTag; // private handshake; the hook consumes it
+    hookSend(in);
+    if (!down && s_microHeld) {                  // undo the pre-press nudge
+        INPUT mv = {};
+        mv.type = INPUT_MOUSE;
+        mv.mi.dx = -s_microDx;
+        mv.mi.dy = -s_microDy;
+        mv.mi.dwFlags = MOUSEEVENTF_MOVE;
+        mv.mi.dwExtraInfo = g_inputTag;
+        hookSend(mv);
+        s_microHeld = false;
+    }
+    if (hooked) hookEnd();
+}
+
+// --- human reaction-time draw ------------------------------------------------
+// Mean ReactionMs, right-skewed like human simple visual reaction time:
+// three uniform draws sum to a bell (z in [-3,3], sd 1) scaled to 18% of the
+// mean and clamped to [0.65, 1.54]x, then an 8% chance of a slow tail of up
+// to +35% mean. For the default 200 ms the draw spans ~130-380 ms — the
+// human 150-250 ms band plus the long tail a flat offset never produces.
+// Deterministic given the PRNG state (integer-only; no floating point).
+static int drawReactionMs(ULONGLONG& rng) {
+    if (g_cfg.reactionMs <= 0) return 0;
+    ULONGLONG u = 0;
+    for (int i = 0; i < 3; ++i) {
+        rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
+        u += (rng >> 33) % 1001;                 // 0..1000 each
+    }
+    int zNum = (int)u - 1500;                    // -1500..1500, sd 500
+    int permille = 1000 + (36 * zNum) / 100;     // 1000 + 180*z
+    if (permille < 650) permille = 650;
+    if (permille > 1540) permille = 1540;
+    int ms = (g_cfg.reactionMs * permille) / 1000;
+    rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
+    if (((rng >> 33) % 100) < 8) {               // slow tail: 8% of draws
+        rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
+        ms += (g_cfg.reactionMs * 35 * (int)((rng >> 33) % 1001)) / 100000;
+    }
+    return ms;
 }
 
 // ---------------------------------------------------------------------------
@@ -933,7 +1085,7 @@ struct PCtrl {
     const char* key; // ini key for write-back
     RECT rc;        // client-area hit rect, filled by layoutPanel()
 };
-static PCtrl g_pctrl[16];
+static PCtrl g_pctrl[20];
 static int   g_pn = 0;
 
 // Panel theme — near-black base with blue-tinted cards, sampled from the
@@ -996,6 +1148,7 @@ static void layoutPanel() {
         g_pctrl[g_pn].sec = "Input"; g_pctrl[g_pn].key = "TriggerVK";
         g_pctrl[g_pn].rc = row(0, 6); ++g_pn;
     }
+    addT(L"Micro-move", &g_cfg.microMove, "Input", "MicroMove", 0, 7);
     // Right column: detection + trigger sliders
     addS(L"Tolerance",   &g_cfg.tolerance,    0, 765,  1, false, "Detection", "Tolerance",    1, 0);
     addS(L"Sample size", &g_cfg.sampleSize,  1, 63,   2, false, "Detection", "SampleSize",   1, 1); // odd steps
@@ -1004,6 +1157,7 @@ static void layoutPanel() {
     addS(L"Jitter",      &g_cfg.jitterMs,    0, 500,  5, false, "Trigger",   "JitterMs",     1, 4);
     addS(L"Burst count", &g_cfg.burstCount,  0, 40,   1, false, "Trigger",   "BurstCount",   1, 5);
     addS(L"Burst delay", &g_cfg.burstDelayMs, 10, 1000, 5, false, "Trigger", "BurstDelayMs", 1, 6);
+    addS(L"Reaction",    &g_cfg.reactionMs,  0, 600,  5, false, "Trigger",   "ReactionMs",   1, 7);
 }
 
 static bool readIniFile(std::string& data) {
@@ -1283,7 +1437,7 @@ static void paintPanel(HWND h) {
             wchar_t ro[32];
             if (c.key && !strcmp(c.key, "SampleSize")) swprintf(ro, 32, L"%d\u00D7%d", *c.ival, *c.ival);
             else if (c.key && !strcmp(c.key, "MinMatches")) swprintf(ro, 32, L"%d / %d", *c.ival, hi);
-            else if (c.key && (!strcmp(c.key, "DelayMs") || !strcmp(c.key, "JitterMs") || !strcmp(c.key, "BurstDelayMs"))) swprintf(ro, 32, L"%d ms", *c.ival);
+            else if (c.key && (!strcmp(c.key, "DelayMs") || !strcmp(c.key, "JitterMs") || !strcmp(c.key, "BurstDelayMs") || !strcmp(c.key, "ReactionMs"))) swprintf(ro, 32, L"%d ms", *c.ival);
             else swprintf(ro, 32, L"%d", *c.ival);
             drawSlider(mem, c.rc, *c.ival, c.lo, hi, ro);
             break;
@@ -1665,6 +1819,42 @@ int main(int, char**) {
     return (int)wWinMain(GetModuleHandleW(nullptr), nullptr, GetCommandLineW(), SW_SHOWNORMAL);
 }
 
+// Single-instance check without any named kernel object: walk a transient
+// process snapshot (CreateToolhelp32Snapshot) and see whether another process
+// already has this executable's basename. The snapshot handle is closed
+// immediately, so nothing of ours remains in the object namespace afterwards
+// (no mutex, event, section or window). ASCII-only case-fold keeps this free
+// of an extra CRT import.
+static bool sameExeName(const wchar_t* a, const wchar_t* b) {
+    while (*a && *b) {
+        wchar_t x = *a++, y = *b++;
+        if (x >= L'A' && x <= L'Z') x += 32;
+        if (y >= L'A' && y <= L'Z') y += 32;
+        if (x != y) return false;
+    }
+    return *a == 0 && *b == 0;
+}
+
+static bool anotherInstanceRunning() {
+    wchar_t exePath[MAX_PATH] = {};
+    if (!GetModuleFileNameW(nullptr, exePath, MAX_PATH)) return false;
+    const wchar_t* base = exePath;
+    for (const wchar_t* p = exePath; *p; ++p)
+        if (*p == L'\\' || *p == L'/') base = p + 1;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W pe = {};
+    pe.dwSize = sizeof(pe);
+    int matches = 0;
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (sameExeName(pe.szExeFile, base) && ++matches > 1) break;
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return matches > 1;
+}
+
 // ---------------------------------------------------------------------------
 //  Main
 // ---------------------------------------------------------------------------
@@ -1679,15 +1869,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         else SetProcessDPIAware();
     }
 
-    // Single instance. The name is deliberately plain and Riot-flavoured, and
-    // XOR-decoded like the class names so no identifier literal rides in the
-    // image: a scan of named kernel objects sees an ordinary mutex, and a
-    // static scan of the exe sees no "RiotInputSync" string at all. A second
-    // launch exits silently — no popup artifact.
-    wchar_t mtxName[40];
-    decodeIdent(mtxName, sizeof(mtxName) / sizeof(mtxName[0]), s_mtxName, sizeof(s_mtxName));
-    CreateMutexW(nullptr, TRUE, mtxName);
-    if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
+    // Single instance: a transient process-snapshot scan (no named mutex, no
+    // persistent kernel object at all). A second launch exits silently.
+    if (anotherInstanceRunning()) return 0;
+
+    // Per-run input-tag handshake, set before the first fireButton call.
+    {
+        ULONGLONG t = GetTickCount64();
+        g_inputTag = (DWORD)((t * 6364136223846793005ULL + 1442695040888963407ULL) >> 32) | 1u;
+    }
 
     // loadConfig opens the log (panelSetLog), creates the overlay
     // (panelSetOverlay) and honours ShowPanel (createPanel) itself, so the
@@ -1711,6 +1901,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     ULONGLONG burstNextShot = 0;
     ULONGLONG visibleSince = 0;
     bool wasVisible = false;
+    ULONGLONG reactDue = 0;             // press deadline: start of the current
+                                        // (armed && visible) episode + drawn
+                                        // reaction latency + delay + jitter
+    bool reactPending = false;          // an (armed && visible) episode is live
     bool needRearm = false;             // burst finished; wait for re-trigger
     // Per-run PRNG seed. A fixed seed makes every launch replay the identical
     // random stream — the same 8/9/10 ms idle-sleep offsets, the same release
@@ -1853,13 +2047,27 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             if (!wasVisible) { visibleSince = now; logf("target: visible"); }
             wasVisible = true;
 
-            // delay + random jitter gate
-            ULONGLONG need = (ULONGLONG)g_cfg.delayMs;
-            if (g_cfg.jitterMs > 0) {
-                rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
-                need += (ULONGLONG)(int)((rngState >> 33) % (DWORD)(g_cfg.jitterMs + 1));
+            // Reaction gate: the press waits a drawn human reaction latency
+            // from the moment the bot is BOTH armed and seeing the target —
+            // drawn once per episode, so the wait has a proper distribution
+            // (mean ReactionMs, ~18% sd, right tail) instead of redrawing
+            // every poll, and restarted if arming toggles mid-episode.
+            // DelayMs and 0..JitterMs stack on top of the draw.
+            if (armed) {
+                if (!reactPending) {
+                    ULONGLONG need = (ULONGLONG)g_cfg.delayMs;
+                    if (g_cfg.reactionMs > 0) need += (ULONGLONG)drawReactionMs(rngState);
+                    if (g_cfg.jitterMs > 0) {
+                        rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
+                        need += (ULONGLONG)(int)((rngState >> 33) % (DWORD)(g_cfg.jitterMs + 1));
+                    }
+                    reactDue = now + need;
+                    reactPending = true;
+                }
+            } else {
+                reactPending = false;
             }
-            const bool delayOk = (now - visibleSince) >= need;
+            const bool delayOk = reactPending && now >= reactDue;
 
             if (g_cfg.burstCount > 0) {
                 // burst mode: one burst per trigger event, button pulsed per shot
@@ -1872,7 +2080,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
                 // (hold mode) must stop the pulses immediately — "off" means
                 // the clicks stop, not "the rest of the burst keeps firing".
                 if (burstActive && armed && now >= burstNextShot) {
-                    fireButton(true);
+                    fireButton(true, rngState);
                     // Vary the button down-time: a constant ~1 ms hold on every
                     // burst shot is a machine fingerprint (no two real clicks
                     // share an identical duration). Advance the PRNG so each
@@ -1880,7 +2088,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
                     // burst cadence stays dominated by burstDelayMs.
                     rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
                     Sleep(1 + (int)((rngState >> 33) % 4));   // 1-4 ms hold
-                    fireButton(false);
+                    fireButton(false, rngState);
                     // Inter-shot spacing: burstDelayMs plus a 0-3 ms random
                     // offset. A metronome-exact cadence is a machine tell;
                     // no real burster holds a perfect interval.
@@ -1899,6 +2107,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             if (wasVisible) logf("target: lost");
             wasVisible = false;
             visibleSince = 0;
+            reactPending = false;
             burstActive = false;
             burstLeft = 0;
             if (g_cfg.fireMode == 0 || g_cfg.fireWhileVisible) needRearm = false;
@@ -1916,7 +2125,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         const bool gameFocused = (GetForegroundWindow() == g_hwnd);
         if (firing) {
             if (!gameFocused) {
-                fireButton(false);
+                fireButton(false, rngState);
                 firing = false;
                 relDue = 0;
                 logf("fire: release");
@@ -1925,7 +2134,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
                     rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
                     relDue = now + 1 + (ULONGLONG)((rngState >> 33) % 12); // 1-12 ms
                 } else if (now >= relDue) {
-                    fireButton(false);
+                    fireButton(false, rngState);
                     firing = false;
                     relDue = 0;
                     logf("fire: release");
@@ -1935,7 +2144,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             }
         }
         if (!firing && fireNow && gameFocused) {
-            fireButton(true);
+            fireButton(true, rngState);
             firing = true;
             logf("fire: press");
         }
@@ -1948,22 +2157,28 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         g_ovlFiring = firing;
         if (g_ovl && ovlDirty) InvalidateRect(g_ovl, nullptr, FALSE);
 
-        // Adaptive cadence: idle (disarmed, not firing) = light ~125 Hz poll;
-        // armed/firing = ~1 kHz. An idle bot is behaviourally a trivial
-        // background app, not a constant 1 kHz screen reader. The idle sleep
-        // carries a small random offset so the background poll is not a
-        // perfectly periodic fingerprint either.
+        // Adaptive cadence — sized to the humanised reaction time, and jittered
+        // so the capture traffic is never a metronome:
+        //   firing / mid-burst : 1-4 ms   (tight release holdover + burst timing)
+        //   armed / tracking   : 8-16 ms  (~60-125 Hz; a 200 ms reaction draw
+        //                                  makes sub-frame polling pointless)
+        //   idle (disarmed)    : 22-40 ms (~25-45 Hz)
+        // The old ~1 kHz armed loop was 1000 GDI BitBlts a second of the game
+        // window — a bigger GDI/kernel-visible footprint than the trigger needs.
+        const bool hot = firing || burstActive;
         const bool busy = armed || firing || burstActive || g_cfg.fireWhileVisible;
-        if (busy) {
-            Sleep(1);
+        rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
+        if (hot) {
+            Sleep(1 + (int)((rngState >> 33) % 4));          // 1-4 ms
+        } else if (busy) {
+            Sleep(8 + (int)((rngState >> 33) % 9));          // 8-16 ms
         } else {
-            rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
-            Sleep(8 + (int)((rngState >> 33) % 3));  // 8-10 ms
+            Sleep(22 + (int)((rngState >> 33) % 19));        // 22-40 ms
         }
     }
 
 done:
-    if (firing) fireButton(false);
+    if (firing) fireButton(false, rngState);
     if (g_ovl) DestroyWindow(g_ovl);
     if (g_panel) DestroyWindow(g_panel);
     if (g_fUi) { DeleteObject(g_fUi); g_fUi = nullptr; }

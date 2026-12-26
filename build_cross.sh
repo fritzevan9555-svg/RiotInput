@@ -55,12 +55,12 @@ import reslib
 d = bytearray(open(p, "rb").read())
 pe = struct.unpack_from("<I", d, 0x3C)[0]
 opt = pe + 24
-# FIXED link-time stamp (2025-09-17 21:04:33 UTC) -> reproducible build: the
-# same source always produces byte-identical output, so the committed exe's
-# SHA-256 is stable and verifiable. A wall-clock stamp here made every rebuild
-# differ (COFF stamp + every resource-dir header). Non-zero on purpose: a zero
-# TimeDateStamp reads as a stripped/repacked image, a real date reads as built.
-ts = 1758143073
+# FIXED link-time stamp (2026-12-26 18:34:13 UTC, v1.2.6 release time) ->
+# reproducible build: the same source always produces byte-identical output,
+# so the committed exe's SHA-256 is stable and verifiable. Non-zero on purpose:
+# a zero TimeDateStamp reads as a stripped/repacked image, a real date reads
+# as built.
+ts = 1798310053
 struct.pack_into("<I", d, pe + 8, ts)                 # plausible link-time stamp
 # Linker version: lld stamps 14.0; the reference MSVC link.exe (VS2022) carries
 # 14.43. Match it exactly — scanners compare this against real MSVC builds.
@@ -287,16 +287,16 @@ if len(rdatas) == 2:
         nsec -= 1
         print("merged duplicate .rdata")
 
-# --- append a hand-built .rsrc section (VERSIONINFO 1.2.5 + manifest) at EOF ---
+# --- append a hand-built .rsrc section (VERSIONINFO 1.2.6 + manifest) at EOF ---
 vi = reslib.build_versioninfo([
     ("CompanyName", "Riot"),
     ("FileDescription", "Riot Input"),
-    ("FileVersion", "1.2.5"),
+    ("FileVersion", "1.2.6"),
     ("InternalName", "RiotInput"),
     ("LegalCopyright", ""),
     ("OriginalFilename", "RiotInput.exe"),
     ("ProductName", "Riot Input"),
-    ("ProductVersion", "1.2.5"),
+    ("ProductVersion", "1.2.6"),
 ])
 root = reslib.N()
 t = root.sub(rid=16)          # RT_VERSION
