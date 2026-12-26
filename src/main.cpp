@@ -27,10 +27,10 @@
 //    load-config directory is empty (MSVC fills it with /GS + /guard:cf CFG
 //    pointers Zig never emits — matching it would invent data), and .rsrc is
 //    appended after .reloc rather than MSVC's .reloc-last order (a cosmetic
-//    section-table ordering no driver inspects). The remaining observable
-//    surface is the two optional topmost tool windows: set ShowOverlay=0 and
-//    ShowPanel=0 in the ini for a zero-window, fully-headless run (the panel
-//    is still summonable on its hotkey). Everything past that point is
+//    section-table ordering no driver inspects). The last observable surface —
+//    the two optional topmost tool windows — is now off by default: the exe
+//    launches fully headless (zero windows; ini and code defaults agree), and
+//    the panel is summonable on its hotkey. Everything past that point is
 //    invention, not hiding.
 //
 //  DISPLAY MODE: VALORANT must be "Windowed Fullscreen" (borderless).
@@ -109,10 +109,10 @@ struct Config {
     wchar_t windowClass[64] = L"RiotWindowClass";
 
     // [Misc]
-    bool showOverlay = true;
+    bool showOverlay = false;  // headless default; ShowOverlay = 1 in the ini shows it
     int  overlayX = 20, overlayY = 20;
     bool logToFile = false;
-    bool showPanel = true;      // settings panel visible at launch
+    bool showPanel = false;    // headless launch; PanelVK summons the panel on demand
     int  panelVK = VK_INSERT;   // hotkey that toggles the settings panel
 };
 
