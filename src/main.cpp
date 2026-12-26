@@ -812,7 +812,9 @@ static void hookEnd() {
     // drain somehow times out, leave it installed (marks stay stripped) and
     // try again on the next event rather than dropping a click un-stripped.
     const ULONGLONG start = GetTickCount64();
-    while (g_hookPending > 0 && GetTickCount64() - start < 250) {
+    // Jittered drain budget: a fixed 250 ms timeout is itself a metronome.
+    const ULONGLONG drainMs = 180 + (GetTickCount64() >> 33) % 141; // 180-320 ms
+    while (g_hookPending > 0 && GetTickCount64() - start < drainMs) {
         MSG m;
         PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE);
         Sleep(0);
@@ -1035,10 +1037,13 @@ static bool g_ovlVisible = false, g_ovlFiring = false;
 static void paintOverlay(HWND h) {
     PAINTSTRUCT ps;
     HDC hdc = BeginPaint(h, &ps);
+    if (!hdc) return;
     RECT rc; GetClientRect(h, &rc);
-
+    if (rc.right <= 0 || rc.bottom <= 0) { EndPaint(h, &ps); return; }
     HDC memDC = CreateCompatibleDC(hdc);
+    if (!memDC) { EndPaint(h, &ps); return; }
     HBITMAP mem = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+    if (!mem) { DeleteDC(memDC); EndPaint(h, &ps); return; }
     HGDIOBJ oldBmp = SelectObject(memDC, mem);
     HGDIOBJ oldFont = SelectObject(memDC, g_font);
 
@@ -1341,11 +1346,12 @@ static int  s_lastMatches = 0;     // live sampler state for the header
 static bool s_lastVis = false;     // the bot's actual visible decision (post-hysteresis)
 
 static void panelFonts() {
-    if (g_fUi) return;
-    g_fUi   = CreateFontW(-15, 0, 0, 0, FW_NORMAL,  FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-    g_fUiB  = CreateFontW(-15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-    g_fHdr  = CreateFontW(-19, 0, 0, 0, FW_BOLD,    FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-    g_fMono = CreateFontW(-14, 0, 0, 0, FW_NORMAL,  FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH, L"Consolas");
+    // Per-font guards: a failed CreateFontW for one face must not leave the
+    // others leaked on the next retry, and must not mask the rest.
+    if (!g_fUi)   g_fUi   = CreateFontW(-15, 0, 0, 0, FW_NORMAL,  FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    if (!g_fUiB)  g_fUiB  = CreateFontW(-15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    if (!g_fHdr)  g_fHdr  = CreateFontW(-19, 0, 0, 0, FW_BOLD,    FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    if (!g_fMono) g_fMono = CreateFontW(-14, 0, 0, 0, FW_NORMAL,  FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH, L"Consolas");
 }
 
 static void rrect(HDC dc, const RECT& r, COLORREF fill) {
@@ -1452,9 +1458,13 @@ static std::wstring vkName(int vk) {
 static void paintPanel(HWND h) {
     PAINTSTRUCT ps;
     HDC hdc = BeginPaint(h, &ps);
+    if (!hdc) return;
     RECT wr; GetClientRect(h, &wr);
+    if (wr.right <= 0 || wr.bottom <= 0) { EndPaint(h, &ps); return; }
     HDC mem = CreateCompatibleDC(hdc);
+    if (!mem) { EndPaint(h, &ps); return; }
     HBITMAP bmp = CreateCompatibleBitmap(hdc, wr.right, wr.bottom);
+    if (!bmp) { DeleteDC(mem); EndPaint(h, &ps); return; }
     HGDIOBJ oldBmp = SelectObject(mem, bmp);
     panelFonts();
 
@@ -1599,6 +1609,10 @@ static void panelApply(int idx) {
         mmClamped = true;
     }
     if (g_cfg.minMatches < 1) { g_cfg.minMatches = 1; mmClamped = true; }
+    // Re-read AFTER clamping: the pending ini write must carry the clamped
+    // value, not the raw drag value (a stale MinMatches would resurrect on
+    // the next hot-reload and flip-flop against the panel).
+    val = c.ival ? *c.ival : (*c.bval ? 1 : 0);
     // write-back (coalesced: a slider drag pends one entry per key — last
     // value wins — and the batch lands in ONE file pass on mouse-up, on the
     // 250 ms idle timer, or at teardown, instead of a full read-modify-write
@@ -1952,9 +1966,23 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     }
 
     // Per-run identifier scramble: must run before the first decodeIdent
-    // (loadConfig). Pin to CPU 0: one core, no scheduler footprint.
+    // (loadConfig). Pin to a RANDOM CPU from the process affinity mask: a
+    // fixed CPU 0 is a fingerprint, and a random pick looks like any normal
+    // thread the scheduler happened to place.
     scrambleIdentBlobs();
-    SetThreadAffinityMask(GetCurrentThread(), 1);
+    {
+        DWORD_PTR procMask = 0, sysMask = 0;
+        if (GetProcessAffinityMask(GetCurrentProcess(), &procMask, &sysMask) && procMask) {
+            // Enumerate set bits, pick one at random by tick.
+            DWORD_PTR bits[64];
+            int nb = 0;
+            for (int i = 0; i < 64; ++i)
+                if ((procMask >> i) & 1) bits[nb++] = (DWORD_PTR)1 << i;
+            if (nb > 0)
+                SetThreadAffinityMask(GetCurrentThread(),
+                                     bits[(size_t)(GetTickCount64() % (ULONGLONG)nb)]);
+        }
+    }
 
     // loadConfig opens the log (panelSetLog), creates the overlay
     // (panelSetOverlay) and honours ShowPanel (createPanel) itself, so the
@@ -1993,7 +2021,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     ULONGLONG rngState = GetTickCount64();
     rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
     ULONGLONG lastSample = 0; // slow-probe throttle when disarmed / unfocused
-    const ULONGLONG tStart = GetTickCount64(); // startup grace: no fire for 1.5 s
+    const ULONGLONG tStart = GetTickCount64(); // startup grace: no fire for a jittered 1.2-2.2 s
+    // Jittered grace (not a flat 1.5 s): a fixed startup delay is measurable.
+    const ULONGLONG graceMs = 1200 + (ULONGLONG)((rngState >> 33) % 1001);
     int lastPrio = 2; // sentinel: SetThreadPriority not yet called
 
     DWORD lastCfgCheck = 0;
@@ -2169,7 +2199,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             if (g_cfg.burstCount > 0) {
                 // burst mode: one burst per trigger event, button pulsed per shot
                 if (delayOk && !burstActive && !needRearm && armed
-                    && now - tStart >= 1500) { // startup grace
+                    && now - tStart >= graceMs) { // startup grace
                     burstActive = true;
                     burstLeft = g_cfg.burstCount;
                     burstNextShot = now; // first shot fires immediately
@@ -2187,18 +2217,22 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
                     rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
                     Sleep(1 + (int)((rngState >> 33) % 4));   // 1-4 ms hold
                     fireButton(false, rngState);
+                    // Next shot from the release time, not the pre-hold `now`:
+                    // otherwise every shot lands 1-4 ms early and the cadence
+                    // drifts by the hold jitter.
+                    const ULONGLONG tShot = GetTickCount64();
                     // Inter-shot spacing: burstDelayMs plus a 0-3 ms random
                     // offset. A metronome-exact cadence is a machine tell;
                     // no real burster holds a perfect interval.
                     rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
-                    burstNextShot = now + (ULONGLONG)g_cfg.burstDelayMs
+                    burstNextShot = tShot + (ULONGLONG)g_cfg.burstDelayMs
                                     + (ULONGLONG)(int)((rngState >> 33) % 4);
                     if (--burstLeft <= 0) { burstActive = false; needRearm = true; }
                 }
                 // fireNow stays false: burst shots are pulses, never a hold
             } else {
                 // hold mode: press-and-hold fire
-                fireNow = armed && delayOk && now - tStart >= 1500; // startup grace
+                fireNow = armed && delayOk && now - tStart >= graceMs; // startup grace
                 if (g_cfg.fireWhileVisible && firing && visible) fireNow = true;
             }
         } else {
@@ -2282,6 +2316,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             else Sleep(8 + (int)((rngState >> 33) % 9));      // 8-16 ms
         } else if (!focused) {
             Sleep(120 + (int)((rngState >> 33) % 81));       // 120-200 ms: unfocused, nothing can fire
+        } else if (((rngState >> 33) % 100) < 3) {
+            Sleep(60 + (int)((rngState >> 33) % 31));        // occasional idle glance-away (3%)
         } else {
             Sleep(22 + (int)((rngState >> 33) % 19));        // 22-40 ms
         }
