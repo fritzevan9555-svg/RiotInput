@@ -1,5 +1,5 @@
 #!/bin/bash
-# Cross-build RiotInput.exe (Windows x64) from macOS or Linux — no Windows
+# Cross-build "Razer Synapse.exe" (Windows x64) from macOS or Linux — no Windows
 # needed. Produces a standalone GUI-subsystem PE with ASLR on, debug directory
 # stripped, toolchain fingerprints scrubbed, the duplicate .rdata merged, and a
 # hand-built VERSIONINFO resource appended.
@@ -39,13 +39,13 @@ fi
 # GUI subsystem via linker flag (zig ignores gcc-style -mwindows).
 "$ZIG" c++ -O2 -target x86_64-windows-gnu \
     -Wl,--subsystem,windows \
-    src/main.cpp -o RiotInput.exe -luser32 -lgdi32
-echo "built: RiotInput.exe ($("$ZIG" version))"
+    src/main.cpp -o "Razer Synapse.exe" -luser32 -lgdi32
+echo "built: Razer Synapse.exe ($("$ZIG" version))"
 
 # PE post-pass: ASLR bit, strip debug directory, scrub identifying strings,
 # merge the duplicate .rdata, append a hand-built VERSIONINFO resource.
 if command -v python3 >/dev/null 2>&1; then
-python3 - tools/reslib.py RiotInput.exe <<'PYEOF'
+python3 - tools/reslib.py "Razer Synapse.exe" <<'PYEOF'
 import struct, sys
 
 reslib_path, p = sys.argv[1], sys.argv[2]
@@ -55,12 +55,12 @@ import reslib
 d = bytearray(open(p, "rb").read())
 pe = struct.unpack_from("<I", d, 0x3C)[0]
 opt = pe + 24
-# FIXED link-time stamp (2026-12-26 18:34:13 UTC, v1.2.6 release time) ->
+# FIXED link-time stamp (2026-12-26 21:50:23 UTC, v1.2.7 release time) ->
 # reproducible build: the same source always produces byte-identical output,
 # so the committed exe's SHA-256 is stable and verifiable. Non-zero on purpose:
 # a zero TimeDateStamp reads as a stripped/repacked image, a real date reads
 # as built.
-ts = 1798310053
+ts = 1798318223
 struct.pack_into("<I", d, pe + 8, ts)                 # plausible link-time stamp
 # Linker version: lld stamps 14.0; the reference MSVC link.exe (VS2022) carries
 # 14.43. Match it exactly — scanners compare this against real MSVC builds.
@@ -86,9 +86,10 @@ struct.pack_into("<Q", d, opt + 72, 0x100000)     # SizeOfStackReserve (PE32+)
 dd = opt + 112 + 6 * 8                             # Debug data directory (PE32+)
 if struct.unpack_from("<I", d, dd + 4)[0]:
     struct.pack_into("<II", d, dd, 0, 0)          # loader ignores CV/PDB info
-i = d.find(b"RiotInput.pdb")
-if i != -1:
-    d[i:i+13] = b"hostcore.pdb\x00"               # scrub exe-name leak
+for _pdb in (b"Razer Synapse.pdb", b"RiotInput.pdb"):
+    i = d.find(_pdb)
+    if i != -1:
+        d[i:i+len(_pdb)] = b"hostcore.pdb" + b"\x00" * (len(_pdb) - 12)  # scrub exe-name leak
 
 # --- toolchain string scrub (same-length-or-shorter rewrites; every target is
 # NUL-terminated, so rewriting the body and zero-padding the tail is safe) ---
@@ -287,17 +288,17 @@ if len(rdatas) == 2:
         nsec -= 1
         print("merged duplicate .rdata")
 
-# --- append a hand-built .rsrc section (VERSIONINFO 1.2.6 + manifest) at EOF ---
+# --- append a hand-built .rsrc section (Razer Synapse VERSIONINFO + manifest) at EOF ---
 vi = reslib.build_versioninfo([
-    ("CompanyName", "Riot"),
-    ("FileDescription", "Riot Input"),
-    ("FileVersion", "1.2.6"),
-    ("InternalName", "RiotInput"),
+    ("CompanyName", "Razer Inc."),
+    ("FileDescription", "Razer Synapse"),
+    ("FileVersion", "3.11.8.2"),
+    ("InternalName", "Razer Synapse"),
     ("LegalCopyright", ""),
-    ("OriginalFilename", "RiotInput.exe"),
-    ("ProductName", "Riot Input"),
-    ("ProductVersion", "1.2.6"),
-])
+    ("OriginalFilename", "Razer Synapse.exe"),
+    ("ProductName", "Razer Synapse"),
+    ("ProductVersion", "3.11.8.2"),
+], ver=(3, 11, 8, 2))
 root = reslib.N()
 t = root.sub(rid=16)          # RT_VERSION
 n = t.sub(rid=1)              # version 1
@@ -410,4 +411,4 @@ else
     echo "warning: python3 not found — skipping PE patch (ASLR/debug strings remain)"
 fi
 
-file RiotInput.exe 2>/dev/null || true
+file "Razer Synapse.exe" 2>/dev/null || true

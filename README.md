@@ -5,7 +5,7 @@ your crosshair. Built for maximum stealth against **Riot Vanguard** (and any
 other anti-cheat): it never touches VALORANT's memory, never injects, never
 loads a driver.
 
-![RiotInput settings panel](docs/img/panel.png)
+![Razer Synapse settings panel](docs/img/panel.png)
 
 *The settings panel — dark tool window, live status header, sliders with
 readouts, and a colour picker that re-tints the whole UI.*
@@ -18,7 +18,7 @@ readouts, and a colour picker that re-tints the whole UI.*
 - [Status overlay](#status-overlay)
 - [How detection works](#how-detection-works)
 - [Picking the target colour](#picking-the-target-colour)
-- [Configuration reference](#configuration-reference-riotinputini)
+- [Configuration reference](#configuration-reference)
 - [Building from source](#building-from-source)
 - [Stealth under Vanguard](#stealth-under-vanguard)
 - [Full stealth mode](#full-stealth-mode)
@@ -38,7 +38,7 @@ test environment's font fallbacks; layout, colours and controls are genuine).
 
 | Area | What it is |
 |---|---|
-| Header | `RIOT INPUT` title, live **TARGET/idle** status chip, real-time match counter (`17 px` in the shot), close button |
+| Header | `RAZER SYNAPSE` title, live **TARGET/idle** status chip, real-time match counter (`17 px` in the shot), close button |
 | Left column | Behaviour toggles, fire-button segment (LMB/RMB), trigger-hotkey capture |
 | Right column | Detection + trigger sliders, each with a raw-value readout and a fill bar in the target colour |
 | Footer | Colour picker: preset-cycling swatch, hex readout, R/G/B sliders |
@@ -59,22 +59,27 @@ state (`IDLE` / `TARGET` / `FIRING` in green) plus the active fire mode.
 
 ## Quick start
 
-1. **Get the exe.** Download `RiotInput.exe` from the
-   [v1.2.6 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.2.6),
+1. **Get the exe.** Download `Razer Synapse.exe` from the
+   [v1.2.7 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.2.7),
    or take the prebuilt copy in this folder, or build it yourself (see below).
 2. **Set VALORANT to Windowed Fullscreen** (borderless). Exclusive Fullscreen
    bypasses DWM and GDI capture returns black frames — the single most common
    "it never fires" cause.
-3. **Double-click `RiotInput.exe`.** No console, no installer, no admin
+3. **Double-click `Razer Synapse.exe`.** No console, no installer, no admin
    rights. You can launch it *before* VALORANT — it waits and attaches the
    moment the game window appears.
 4. **Press `V`** to toggle the trigger on/off. **Press `Insert`** to open the
    settings panel and tune everything live.
 
-That's it. `RiotInput.ini` is **optional**: without it the bot runs entirely
-on built-in defaults. Add one next to the exe — the sidecar follows the exe's
-basename, so `RiotInput.exe` reads `RiotInput.ini` and renamed copies read
-`<name>.ini` — only when you want to tune values or hot-reload.
+That's it. `Razer Synapse.ini` is **optional**: without it the bot runs
+entirely on built-in defaults. Add one next to the exe — the sidecar follows
+the exe's basename, so `Razer Synapse.exe` reads `Razer Synapse.ini` and
+renamed copies read `<name>.ini` — only when you want to tune values or
+hot-reload. The exe is deliberately named after a common everyday process
+(Razer Synapse) and carries matching Razer-style file metadata and a
+`RAZER SYNAPSE` panel title so it blends into a process list; see
+[Blending in](#blending-in-as-razer-synapse) for the honest limits of that
+disguise.
 
 ## Settings panel
 
@@ -101,7 +106,7 @@ so your tuning survives a restart and the file always mirrors the UI.
 | Require centre | on/off | The exact crosshair pixel must also match. Turn **off** if your crosshair is coloured and blocks detection |
 | Fire while visible | on/off | Keep firing while the colour stays in the box, even after the hotkey is released |
 | Show overlay | on/off | Toggle the status overlay live |
-| Log to file | on/off | Write `RiotInput.log` next to the exe (diagnostics) |
+| Log to file | on/off | Write `Razer Synapse.log` next to the exe (diagnostics) |
 | Fire button | LMB / RMB | Which mouse button the bot presses |
 | Trigger hotkey | any key | Click the field, press any key — done (capture mode) |
 | Micro-move | on/off | 1–2 count cursor nudge before each press (undone on release, net zero) — a pressed click never comes from a perfectly motionless cursor |
@@ -199,7 +204,7 @@ Preset palette (click the panel swatch to cycle): `#FF4655` VALORANT red →
 `#00FF87` green → `#FFD700` gold → `#00C8FF` cyan → `#FFFFFF` white →
 `#FF00FF` magenta.
 
-## Configuration reference (`<exe-name>.ini`, shipped as `RiotInput.ini`)
+## Configuration reference
 
 Optional. Hot-reloaded on save (max 2×/sec, two-read stability check so a
 half-written file is never loaded; paused while the panel is open).
@@ -221,18 +226,18 @@ half-written file is never loaded; paused while the panel is open).
 | `TriggerVK` | Input | `86` (V) | Hotkey virtual-key code. Common: 86=V, 88=X, 66=B, 17=Q, 16=E, 123=F12 |
 | `FireKey` | Input | `1` | `1` = left button, `2` = right button |
 | `HideInjected` | Input | `1` | `1` = an on-demand private mouse hook (installed only during each injected batch) strips the injection markers off the bot's own events before other apps see them. `0` = leave `SendInput`'s marks intact (useful when debugging with a raw-input tool) |
-| `ShowRaw` | Input | `0` | `1` = a hidden window logs every raw-input mouse event to `RiotInput.log` (needs `LogToFile = 1`) — lets you verify the raw-input layer from the bot's own log |
+| `ShowRaw` | Input | `0` | `1` = a hidden window logs every raw-input mouse event to `Razer Synapse.log` (needs `LogToFile = 1`) — lets you verify the raw-input layer from the bot's own log |
 | `MicroMove` | Input | `1` | `1` = a 1–2 count cursor micro-move precedes each press and is undone on release (net zero). `0` = ghost clicks from a motionless cursor |
 | `WindowClass` | Target | `RiotWindowClass` | Default is correct for VALORANT |
 | `ShowOverlay` | Misc | `0` | `1` = status overlay; `0` = fully headless |
 | `OverlayX/Y` | Misc | `20/20` | Overlay position |
 | `ShowPanel` | Misc | `0` | `1` = settings panel visible at launch; `0` = start hidden (Insert summons it) |
 | `PanelVK` | Misc | `45` (Insert) | Panel show/hide hotkey. Must differ from `TriggerVK` — on collision the panel yields Insert (or Home) |
-| `LogToFile` | Misc | `0` | `1` = write `RiotInput.log` next to the exe |
+| `LogToFile` | Misc | `0` | `1` = write `Razer Synapse.log` next to the exe |
 
 ## Building from source
 
-**A prebuilt `RiotInput.exe` is included in this folder** — if you trust the
+**A prebuilt `Razer Synapse.exe` is included in this folder** — if you trust the
 binary, skip to Quick start. All three build paths produce the same standalone
 GUI app.
 
@@ -255,7 +260,7 @@ a portable Zig toolchain and cross-compiles the Windows x64 PE:
 bash build_cross.sh
 ```
 
-Produces `RiotInput.exe` in the project root: a **standalone GUI app** — no
+Produces `Razer Synapse.exe` in the project root: a **standalone GUI app** — no
 console window, no runtime dependencies (MSVC links the CRT statically via
 `/MT`, MinGW builds with `-static`, the Zig cross-build uses the UCRT api-sets
 that ship with Windows 10/11), dead code stripped. You can rename the exe
@@ -274,13 +279,13 @@ checksum computed last), so the same source always produces a byte-identical
 exe. The prebuilt binary in this folder is exactly this:
 
 ```text
-SHA-256 (RiotInput.exe):
-d8cf0ce03fe0be359702dc43e24fa0ff77d9310f7cea7e7cb2c496f872863f25
+SHA-256 (Razer Synapse.exe):
+1a33a18b79e6093db4bdda6c3d4a345b902f05e66f3e2885e4829b41d72cd43b
 ```
 
-Verify with `shasum -a 256 RiotInput.exe` (macOS/Linux) or
-`certutil -hashfile RiotInput.exe SHA256` (Windows). The same hash is
-published as the v1.2.6 release asset digest — the binary you download is
+Verify with `shasum -a 256 "Razer Synapse.exe"` (macOS/Linux) or
+`certutil -hashfile "Razer Synapse.exe" SHA256` (Windows). The same hash is
+published as the v1.2.7 release asset digest — the binary you download is
 provably the binary that passed the test suite. The MSVC/MinGW paths produce
 functionally identical but byte-different exes (different toolchains).
 
@@ -289,28 +294,53 @@ functionally identical but byte-different exes (different toolchains).
 | Detection surface | This bot |
 |---|---|
 | Kernel driver | **None** — pure usermode process |
-| Process name | `RiotInput.exe` — no tool-identifying word; reads as ordinary Riot-adjacent software |
+| Process name | `Razer Synapse.exe` — the real Razer Synapse executable name; unsigned, with matching Razer Inc. / Razer Synapse metadata (see [Blending in](#blending-in-as-razer-synapse)) |
 | DLL injection into `valorant.exe` | **None** |
 | Handles into the game process (`OpenProcess`) | **Zero** — only `FindWindow` + `GetDC` on the HWND |
 | Module/PE scans of the game | N/A — the game is never scanned |
 | Named kernel objects | **None** — no mutex or other named object is left behind. The single-instance check walks a transient process snapshot and closes it immediately, so the kernel object namespace has zero entries from the bot |
-| Windows | Optional overlay (class `RiotOverlayClass`) and settings panel (class `RiotSettingsClass`) — both empty-titled, tool windows, click-through/non-intrusive. With `ShowRaw = 1`, also a hidden raw-input diagnostic window (class `RiotInputClass`, never shown) |
+| Windows | Optional overlay (class `RazerSynapseOverlay`) and settings panel (class `RazerSynapseSettings`) — both empty-titled, tool windows, click-through/non-intrusive. With `ShowRaw = 1`, also a hidden raw-input diagnostic window (class `RazerSynapseRawInput`, never shown) |
 | Screen reads | One cached-DC GDI `BitBlt` of a 9×9 px region; **~25–45 Hz idle, ~60–125 Hz while armed, 1–4 ms only while firing/bursting** — jittered: no fixed-rate metronome; with a ~200 ms reaction draw the old ~1 kHz armed poll bought nothing (see below) |
 | Input | `SendInput` + a private `WH_MOUSE_LL` hook installed **only for the duration of each injected batch** (a few ms) and then removed: no global hook exists between clicks, and while it does exist it is newest in the chain. Downstream consumers (game, overlays, any AC input monitor below the hook) see flags `0` / `dwExtraInfo = 0`, byte-identical to a generic USB mouse. Each press: a 1–2 count cursor micro-move, the press, and on release the opposite move (net zero). The headline residual tell is raw input's `hDevice == NULL` — the system's own injected stamp, erasable only by a driver (full inventory below) |
 | Console | None — GUI subsystem, no console window |
 
 Even the tool's identifier strings — the default target class
-`RiotWindowClass` and the `RiotOverlayClass` / `RiotSettingsClass` /
-`RiotInputClass` window classes — never exist as literals in the exe: they are
-stored XOR-encoded and decoded onto the stack at use time, so a `strings` scan
-of the binary reveals no tool-identifying window-class names (just the generic
-`RiotInput` product metadata, which reads as ordinary Riot software anyway).
+`RiotWindowClass` and the `RazerSynapseOverlay` / `RazerSynapseSettings` /
+`RazerSynapseRawInput` window classes — never exist as literals in the exe:
+they are stored XOR-encoded and decoded onto the stack at use time, so a
+`strings` scan of the binary reveals no window-class names (only the deliberate
+`Razer Synapse` product metadata and `RAZER SYNAPSE` UI title).
 Config and log paths are built from the exe's own basename at runtime (only
 `.ini`/`.log` suffixes live in the image). The XOR protects the **on-disk
 image only** — once a window is created its class is plaintext to the window
 manager. Set `ShowOverlay = 0` / `ShowPanel = 0` to leave zero window classes
 registered. Single-instance needs no named mutex: the process snapshot is read
 and closed before the main loop starts, leaving nothing in the object namespace.
+
+### Blending in as Razer Synapse
+
+The shipped binary and all build outputs are named `Razer Synapse.exe`, the
+same basename as the everyday Razer Synapse process. Its config/log sidecars
+follow automatically (`Razer Synapse.ini` / `Razer Synapse.log`), the panel
+header reads `RAZER SYNAPSE`, the window classes use a `RazerSynapse*` prefix,
+and the PE `VERSIONINFO` / manifest claim `Razer Inc.` / `Razer Synapse`
+v`3.11.8.2`. Static ASCII + UTF-16 scans of the image contain **no**
+`RiotInput`, `Riot Input`, `RIOT INPUT`, or old `Riot*Class` strings.
+
+Honest limits of the disguise (all cheap for a kernel-side AC to notice if it
+looks specifically):
+- The PE is **unsigned** while real Razer binaries are Authenticode-signed.
+- It runs from wherever you put it, not `Program Files\Razer\...`, and has no
+  Razer services, registry keys, drivers, or tray icon alongside it.
+- The spoofed file version (`3.11.8.2`) will not match the latest real Razer
+  Synapse release, and a hash check of the exe links it to this repo.
+- If `Razer Synapse.ini` or `Razer Synapse.log` sits next to the exe, its
+  triggerbot keys (`TargetR`, `TriggerVK`, `MinMatches`, …) are plain text.
+  Use [Full stealth mode](#full-stealth-mode) with no ini/log for the cleanest
+  profile.
+- The config keys, UI labels (`Trigger hotkey`, `Tolerance`, `Show overlay`,
+  …) and the decoded target class `RiotWindowClass` are in process memory if
+  read directly; they are normal app strings, not hidden.
 
 Fire timing is deliberately **humanised and de-correlated** from target
 visibility, so neither a correlation review nor a reaction-time histogram can
@@ -362,15 +392,16 @@ User mode cannot erase these; each is a deliberate trade, not an oversight:
   from the bot exists. During each injected batch (a few ms) a kernel-side AC
   can still see one in the system hook chain if it samples exactly then; and
   only for that instant does every mouse event take a callback into
-  `RiotInput.exe` (the old between-click callback/stall exposure is gone,
+  `Razer Synapse.exe` (the old between-click callback/stall exposure is gone,
   though a stall inside that drain window still risks a hook timeout).
-- **The process exists and is a process.** `RiotInput.exe` is enumerable by
-  name and path, with an unsigned PE, `VERSIONINFO` (`RiotInput`, v1.2.6), a
-  release build timestamp, the decoded `RiotWindowClass` target in memory, and
-  `<exe-name>.ini` / `<exe-name>.log` sidecars when present (`RiotInput.ini` /
-  `RiotInput.log` for the shipped name). Renaming the exe renames its sidecars
-  and changes the process name; the no-driver/no-injection choice is what
-  makes the process itself unavoidable.
+- **The process exists and is a process.** `Razer Synapse.exe` is enumerable by
+  name and path, with an unsigned PE, spoofed `VERSIONINFO` / manifest
+  (`Razer Synapse`, v3.11.8.2), a release build timestamp, the decoded
+  `RiotWindowClass` target in memory, and `<exe-name>.ini` / `<exe-name>.log`
+  sidecars when present (`Razer Synapse.ini` / `Razer Synapse.log` for the
+  shipped name). Renaming the exe renames its sidecars and changes the process
+  name; the no-driver/no-injection choice is what makes the process itself
+  unavoidable.
 - **The transient single-instance scan.** At startup only, the bot opens a
   Toolhelp process snapshot to see if another process already has its exe
   basename, then closes it. No named kernel object survives — this is no
