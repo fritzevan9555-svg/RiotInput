@@ -200,6 +200,7 @@ static std::string iniStr(const char* sec, const char* key, const std::string& d
 // first launch and ini hot-reload alike — without a restart.
 static void panelSetOverlay(bool on);
 static void panelSetLog(bool on);
+static void createPanel();
 
 static void loadConfig() {
     wchar_t exePath[MAX_PATH];
@@ -263,6 +264,11 @@ static void loadConfig() {
     // is safe even though the panel and wWinMain also drive them.
     panelSetOverlay(g_cfg.showOverlay);
     panelSetLog(g_cfg.logToFile);
+    // ShowPanel is hot-reloadable too: an ini edit that turns it on summons the
+    // panel mid-session, like every other key. createPanel is idempotent, so
+    // this is a no-op when the panel already exists (including one the user
+    // hid with PanelVK — that hidden state is not config and survives).
+    if (g_cfg.showPanel) createPanel();
     logf("config loaded: color=%02X%02X%02X tol=%d box=%d min=%d mode=%d",
          c.targetR, c.targetG, c.targetB, c.tolerance, c.sampleSize, c.minMatches, c.fireMode);
 }
@@ -1052,6 +1058,11 @@ static void paintPanel(HWND h) {
 
 static void panelSetOverlay(bool on) {
     if (on && !g_ovl) createOverlay();
+    else if (on && g_ovl)
+        // Overlay already live: an OverlayX/Y edit in the ini must reposition
+        // it (the panel has no position controls — hot-reload is the only path).
+        SetWindowPos(g_ovl, nullptr, g_cfg.overlayX, g_cfg.overlayY, 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER);
     else if (!on && g_ovl) DestroyWindow(g_ovl); // ovlProc nulls g_ovl on WM_DESTROY
 }
 
@@ -1322,6 +1333,7 @@ static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 
 static void createPanel() {
+    if (g_panel) return; // idempotent: loadConfig (hot-reload) and startup both call this
     WNDCLASSW wc = {};
     wc.lpfnWndProc = panelProc;
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -1380,17 +1392,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     CreateMutexW(nullptr, TRUE, L"Local\\RiotInputSync");
     if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
 
-    // loadConfig opens the log (panelSetLog) and creates the overlay
-    // (panelSetOverlay) itself, so the first "config loaded" line lands on
-    // disk and ShowOverlay/LogToFile edits in the ini apply on hot-reload too.
+    // loadConfig opens the log (panelSetLog), creates the overlay
+    // (panelSetOverlay) and honours ShowPanel (createPanel) itself, so the
+    // first "config loaded" line lands on disk and ShowOverlay/OverlayX/
+    // OverlayY/LogToFile/ShowPanel edits in the ini apply on hot-reload too.
     loadConfig();
 
     // Wait for the game instead of dying: launch the exe whenever, it attaches
     // the moment VALORANT appears. (Replaces the old MessageBoxW exit path —
     // one less import, one less visible artifact.)
     findGameWindow();
-
-    if (g_cfg.showPanel) createPanel();
 
     // ---- trigger state machine ----
     bool armed = (g_cfg.fireMode == 0); // hold mode: armed tracks the hotkey
