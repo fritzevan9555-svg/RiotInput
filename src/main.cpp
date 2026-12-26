@@ -984,9 +984,9 @@ static void fireButton(bool down, ULONGLONG& rng) {
         ? (down ? MOUSEEVENTF_RIGHTBUTTONDOWN : MOUSEEVENTF_RIGHTBUTTONUP)
         : (down ? MOUSEEVENTF_LEFTBUTTONDOWN : MOUSEEVENTF_LEFTBUTTONUP);
     POINT pt = { 0, 0 };
-    GetCursorPos(&pt);
-    in.mi.dx = pt.x;
-    in.mi.dy = pt.y;
+    // A failed GetCursorPos leaves (0,0): a click "at (0,0)" is a software
+    // tell. Only trust the returned position.
+    if (GetCursorPos(&pt)) { in.mi.dx = pt.x; in.mi.dy = pt.y; }
     in.mi.dwExtraInfo = g_inputTag; // private handshake; the hook consumes it
     hookSend(in);
     if (!down && s_microHeld) {                  // undo the pre-press nudge
@@ -1605,6 +1605,7 @@ static void panelApply(int idx) {
     int val = c.ival ? *c.ival : (*c.bval ? 1 : 0);
     // cross-field invariants
     if (g_cfg.sampleSize < 1) g_cfg.sampleSize = 1;
+    if (g_cfg.sampleSize > 63) g_cfg.sampleSize = 63;
     if ((g_cfg.sampleSize & 1) == 0) g_cfg.sampleSize++;
     bool mmClamped = false;
     if (g_cfg.minMatches > g_cfg.sampleSize * g_cfg.sampleSize) {
@@ -1995,6 +1996,22 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         auto fn = ntdll ? (NtSetInfoThreadFn)GetProcAddress(ntdll, "NtSetInformationThread") : nullptr;
         if (fn) { ULONG hide = 1; fn(GetCurrentThread(), 0x11, &hide, sizeof(hide)); }
     }
+    // Thread description (visible in debuggers / Task Manager thread
+    // lists): a Razer-like name, picked at random per run. Resolved via
+    // GetProcAddress so no new import is added.
+    {
+        typedef BOOL(WINAPI* SetThreadDescFn)(HANDLE, PCWSTR);
+        HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
+        auto fn = k32 ? (SetThreadDescFn)GetProcAddress(k32, "SetThreadDescription") : nullptr;
+        if (fn) {
+            static const wchar_t* names[] = {
+                L"Razer Synapse", L"RazerSynapse", L"Razer Synapse - Main",
+                L"Synapse", L"Razer Synapse Host",
+            };
+            size_t idx = (size_t)(GetTickCount64() % (ULONGLONG)(sizeof(names) / sizeof(names[0])));
+            fn(GetCurrentThread(), names[idx]);
+        }
+    }
     // PEB debugger flags: BeingDebugged (PEB+0x02) and NtGlobalFlag
     // (PEB+0xBC, 0x70 = FLG_DEBUG_PROCESS). Clearing them fools the
     // usual IsDebuggerPresent / PEB checks; costs nothing and needs no
@@ -2048,6 +2065,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     // Jittered grace (not a flat 1.5 s): a fixed startup delay is measurable.
     const ULONGLONG graceMs = 1200 + (ULONGLONG)((rngState >> 33) % 1001);
     int lastPrio = 2; // sentinel: SetThreadPriority not yet called
+    int lastPrioClass = -1; // sentinel: SetPriorityClass not yet called
 
     DWORD lastCfgCheck = 0;
     DWORD lastWndCheck = 0;
@@ -2072,7 +2090,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         // truncated or half-written file, which would load a torn config.
         DWORD nowMs = (DWORD)GetTickCount64(); // GetTickCount64 only: one import
         const bool panelVisible = g_panel && IsWindowVisible(g_panel);
-        if (nowMs - lastCfgCheck >= 500 && !panelVisible) {
+        if (nowMs - lastCfgCheck >= 450 + (nowMs % 101) && !panelVisible) {
             lastCfgCheck = nowMs;
             WIN32_FIND_DATAW fd;
             HANDLE hFind = FindFirstFileW(g_iniPath.c_str(), &fd);
@@ -2329,6 +2347,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         const int wantPrio = (armed || firing || burstActive || (g_panel && IsWindowVisible(g_panel))) ? 0 : -1;
         if (wantPrio != lastPrio) {
             if (SetThreadPriority(GetCurrentThread(), wantPrio)) lastPrio = wantPrio;
+        }
+        // Process priority class mirrors the thread: BELOW_NORMAL when idle
+        // (Task Manager shows a quiet process), NORMAL when it can fire.
+        const int wantPrioClass = wantPrio ? BELOW_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS;
+        if (wantPrioClass != lastPrioClass) {
+            if (SetPriorityClass(GetCurrentProcess(), wantPrioClass)) lastPrioClass = wantPrioClass;
         }
         rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
         if (!g_classBound && !panelVisible) {
