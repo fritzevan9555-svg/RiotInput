@@ -1528,7 +1528,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     ULONGLONG visibleSince = 0;
     bool wasVisible = false;
     bool needRearm = false;             // burst finished; wait for re-trigger
-    ULONGLONG rngState = 0x9E3779B97F4A7C15ULL;
+    // Per-run PRNG seed. A fixed seed makes every launch replay the identical
+    // random stream — the same 8/9/10 ms idle-sleep offsets, the same release
+    // jitter and burst holds in the same order — so two recordings of the bot
+    // show the same timing fingerprint. Seed from the boot tick, mixed through
+    // one LCG step for bit diffusion into the >>33 draws, and every run's
+    // sequence is unique. GetTickCount64 is already called every iteration,
+    // so this adds no import.
+    ULONGLONG rngState = GetTickCount64();
+    rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
 
     DWORD lastCfgCheck = 0;
     DWORD lastWndCheck = 0;
