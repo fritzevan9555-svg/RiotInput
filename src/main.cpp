@@ -607,6 +607,10 @@ static void createOverlay() {
         nullptr, nullptr, wc.hInstance, nullptr);
     if (!g_ovl) return;
     SetLayeredWindowAttributes(g_ovl, 0, 230, LWA_ALPHA);
+    // Replace any font left over from a previous overlay lifetime: the overlay
+    // is destroyed/recreated on ShowOverlay toggles, and only the final
+    // teardown deletes g_font — without this, every cycle leaks one font.
+    if (g_font) { DeleteObject(g_font); g_font = nullptr; }
     g_font = CreateFontW(-13, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
                          DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                          CLEARTYPE_QUALITY, FIXED_PITCH, L"Consolas");
@@ -1606,11 +1610,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             logf("fire: press");
         }
 
-        if (g_ovl && (visible != g_ovlVisible || firing != g_ovlFiring)) {
-            g_ovlVisible = visible;
-            g_ovlFiring = firing;
-            InvalidateRect(g_ovl, nullptr, FALSE);
-        }
+        // Mirror sampler/fire state for the overlay paint. Updated even while
+        // the overlay is away (ShowOverlay = 0), so a later recreate paints the
+        // CURRENT state instead of a stale one from before it was destroyed.
+        const bool ovlDirty = (visible != g_ovlVisible || firing != g_ovlFiring);
+        g_ovlVisible = visible;
+        g_ovlFiring = firing;
+        if (g_ovl && ovlDirty) InvalidateRect(g_ovl, nullptr, FALSE);
 
         // Adaptive cadence: idle (disarmed, not firing) = light ~125 Hz poll;
         // armed/firing = ~1 kHz. An idle bot is behaviourally a trivial
