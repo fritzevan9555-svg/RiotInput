@@ -14,14 +14,21 @@
 //      ~1 kHz while armed/firing. Build output is GUI-subsystem: no console,
 //      double-click to run.
 //
-//  STEALTH FLOOR (pass 8, verified): the PE carries six MSVC-layout sections
-//    (.text/.rdata/.data/.pdata/.reloc/.rsrc — no .tls), a clean VERSIONINFO +
-//    manifest, an all-legit 161-function import table (lighter than the
-//    monolithic python312.dll's 361), one generic mutex, one thread, and
-//    SendInput-only input. For Vanguard's kernel driver — which sees drivers,
-//    injected modules and game-process handles — this process is already about
-//    as invisible as user-mode software gets. The remaining observable surface
-//    is the two optional topmost tool windows: set ShowOverlay=0 and
+//  STEALTH FLOOR (passes 8–10, verified): the PE carries six MSVC-layout
+//    sections (.text/.rdata/.data/.pdata/.reloc/.rsrc — no .tls), a clean
+//    VERSIONINFO + manifest, an all-legit 161-function import table (lighter
+//    than the monolithic python312.dll's 361), one generic mutex, one thread,
+//    and SendInput-only input. DllCharacteristics 0x8160, COFF file chars
+//    0x0022, linker 14.43 and every section characteristic byte match an
+//    MSVC-linked reference EXE exactly. For Vanguard's kernel driver — which
+//    sees drivers, injected modules and game-process handles — this process is
+//    already about as invisible as user-mode software gets. The two residual
+//    PE divergences are toolchain-identity tells, not Vanguard levers: the
+//    load-config directory is empty (MSVC fills it with /GS + /guard:cf CFG
+//    pointers Zig never emits — matching it would invent data), and .rsrc is
+//    appended after .reloc rather than MSVC's .reloc-last order (a cosmetic
+//    section-table ordering no driver inspects). The remaining observable
+//    surface is the two optional topmost tool windows: set ShowOverlay=0 and
 //    ShowPanel=0 in the ini for a zero-window, fully-headless run (the panel
 //    is still summonable on its hotkey). Everything past that point is
 //    invention, not hiding.
