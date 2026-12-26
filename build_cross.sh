@@ -46,7 +46,7 @@ echo "built: RiotInput.exe ($("$ZIG" version))"
 # merge the duplicate .rdata, append a hand-built VERSIONINFO resource.
 if command -v python3 >/dev/null 2>&1; then
 python3 - tools/reslib.py RiotInput.exe <<'PYEOF'
-import struct, sys, time
+import struct, sys
 
 reslib_path, p = sys.argv[1], sys.argv[2]
 sys.path.insert(0, reslib_path.rsplit("/", 1)[0] if "/" in reslib_path else ".")
@@ -55,7 +55,12 @@ import reslib
 d = bytearray(open(p, "rb").read())
 pe = struct.unpack_from("<I", d, 0x3C)[0]
 opt = pe + 24
-ts = int(time.time())
+# FIXED link-time stamp (2025-09-17 21:04:33 UTC) -> reproducible build: the
+# same source always produces byte-identical output, so the committed exe's
+# SHA-256 is stable and verifiable. A wall-clock stamp here made every rebuild
+# differ (COFF stamp + every resource-dir header). Non-zero on purpose: a zero
+# TimeDateStamp reads as a stripped/repacked image, a real date reads as built.
+ts = 1758143073
 struct.pack_into("<I", d, pe + 8, ts)                 # plausible link-time stamp
 # Linker version: lld stamps 14.0; the reference MSVC link.exe (VS2022) carries
 # 14.43. Match it exactly — scanners compare this against real MSVC builds.

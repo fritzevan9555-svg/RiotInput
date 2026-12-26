@@ -65,6 +65,19 @@ The shipped exe was verified end-to-end under Wine: window discovery → colour
 sampling of the exact target pixel → hotkey toggle → `SendInput` fire → clean
 exit, repeated across multiple runs with zero failures or warnings.
 
+The `build_cross.sh` output is **reproducible**: it stamps a fixed link time
+instead of the wall clock, so the same source always produces a byte-identical
+exe. The prebuilt binary in this folder is exactly this:
+
+```text
+SHA-256 (RiotInput.exe):
+f6fac4710ec939d50d15987dce247c41ad8bf35c6766c580a4ecfe86f93a4873
+```
+
+Verify with `shasum -a 256 RiotInput.exe` (macOS/Linux) or
+`certutil -hashfile RiotInput.exe SHA256` (Windows). The MSVC/MinGW paths
+produce functionally identical but byte-different exes (different toolchains).
+
 ## Run
 
 1. Launch VALORANT (Windowed Fullscreen), get into a range/custom game.
