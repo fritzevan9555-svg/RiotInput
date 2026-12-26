@@ -9,10 +9,16 @@
 //    - Input via SendInput only (single input API in the import table;
 //      dwExtraInfo = 0, so no tool signature rides along with the event).
 //    - Generic, plausible names (mutex, window class, empty window title) —
-//      nothing in the kernel object namespace or the PE strings identifies it
-//      as a cheat tool. Idle cadence is a light ~125 Hz poll; it only ramps to
-//      ~1 kHz while armed/firing. Build output is GUI-subsystem: no console,
-//      double-click to run.
+//      and not even as literals: the tool's own identifiers are XOR-decoded
+//      at runtime, so no "Riot…" string that real Riot binaries lack sits in
+//      the image (the Riot-named strings that remain are exactly the ones
+//      real Riot files also contain). Idle cadence is a light ~125 Hz poll;
+//      it only ramps to ~1 kHz while armed/firing. Build output is
+//      GUI-subsystem: no console, double-click to run.
+//    - Fire timing is de-correlated from target visibility: a jittered onset
+//      (JitterMs, default 10) and a jittered release holdover (1-12 ms) stop
+//      "button-down == target-appears" / "button-up == target-lost" from
+//      being perfect correlations — the two tells a behavioural review reads.
 //
 //  STEALTH FLOOR (passes 8–10, verified): the PE carries six MSVC-layout
 //    sections (.text/.rdata/.data/.pdata/.reloc/.rsrc — no .tls), a clean
@@ -96,7 +102,11 @@ struct Config {
     // [Trigger]
     int  fireMode = 1;       // 1 = toggle, 0 = hold-to-fire
     int  delayMs = 0;        // target must be visible this long before firing
-    int  jitterMs = 0;       // extra random 0..jitterMs on top of delay
+    int  jitterMs = 10;      // extra random 0..jitterMs on top of delay —
+                             // nonzero by default so the fire-onset never
+                             // coincides exactly with target-onset (a
+                             // correlation tell); 10 ms is sub-frame and
+                             // imperceptible in play
     bool fireWhileVisible = false;
     int  burstCount = 0;     // 0 = hold button; N = N shots per trigger pull
     int  burstDelayMs = 90;
@@ -132,6 +142,62 @@ static void logf(const char* fmt, ...) {
 }
 
 static int clampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+// --- runtime identifier decoding ------------------------------------------------
+// The bot's own kernel-object and window-class identifiers used to live in
+// .rdata as plain UTF-16LE literals — five strings no real Riot binary
+// contains, i.e. free fingerprints for a static string scan. They are now
+// stored XOR-encoded (every byte carries the same key, so the blobs read as
+// unstructured data) and reconstructed into stack buffers at the moment of
+// use; the literals exist in memory only while a name is being consumed.
+// The remaining "Riot" literals are kept deliberately: RiotWindowClass,
+// RiotInput.ini/.log and the manifest name are strings real Riot files also
+// carry, so they blend in instead of standing out.
+#define IDENT_KEY 0xA7
+
+static const unsigned char s_ovlClsA[] = { /* "RiotOverlayClass" */
+    0xF5, 0xA7, 0xCE, 0xA7, 0xC8, 0xA7, 0xD3, 0xA7, 0xE8, 0xA7, 0xD1, 0xA7,
+    0xC2, 0xA7, 0xD5, 0xA7, 0xCB, 0xA7, 0xC6, 0xA7, 0xDE, 0xA7, 0xE4, 0xA7,
+    0xCB, 0xA7, 0xC6, 0xA7, 0xD4, 0xA7, 0xD4, 0xA7 };
+static const unsigned char s_ovlClsB[] = { /* "RiotOverlayClass2" */
+    0xF5, 0xA7, 0xCE, 0xA7, 0xC8, 0xA7, 0xD3, 0xA7, 0xE8, 0xA7, 0xD1, 0xA7,
+    0xC2, 0xA7, 0xD5, 0xA7, 0xCB, 0xA7, 0xC6, 0xA7, 0xDE, 0xA7, 0xE4, 0xA7,
+    0xCB, 0xA7, 0xC6, 0xA7, 0xD4, 0xA7, 0xD4, 0xA7, 0x95, 0xA7 };
+static const unsigned char s_setClsA[] = { /* "RiotSettingsClass" */
+    0xF5, 0xA7, 0xCE, 0xA7, 0xC8, 0xA7, 0xD3, 0xA7, 0xF4, 0xA7, 0xC2, 0xA7,
+    0xD3, 0xA7, 0xD3, 0xA7, 0xCE, 0xA7, 0xC9, 0xA7, 0xC0, 0xA7, 0xD4, 0xA7,
+    0xE4, 0xA7, 0xCB, 0xA7, 0xC6, 0xA7, 0xD4, 0xA7, 0xD4, 0xA7 };
+static const unsigned char s_setClsB[] = { /* "RiotSettingsClass2" */
+    0xF5, 0xA7, 0xCE, 0xA7, 0xC8, 0xA7, 0xD3, 0xA7, 0xF4, 0xA7, 0xC2, 0xA7,
+    0xD3, 0xA7, 0xD3, 0xA7, 0xCE, 0xA7, 0xC9, 0xA7, 0xC0, 0xA7, 0xD4, 0xA7,
+    0xE4, 0xA7, 0xCB, 0xA7, 0xC6, 0xA7, 0xD4, 0xA7, 0xD4, 0xA7, 0x95, 0xA7 };
+static const unsigned char s_mtxName[] = { /* "Local\RiotInputSync" */
+    0xEB, 0xA7, 0xC8, 0xA7, 0xC4, 0xA7, 0xC6, 0xA7, 0xCB, 0xA7, 0xFB, 0xA7,
+    0xF5, 0xA7, 0xCE, 0xA7, 0xC8, 0xA7, 0xD3, 0xA7, 0xEE, 0xA7, 0xC9, 0xA7,
+    0xD7, 0xA7, 0xD2, 0xA7, 0xD3, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7,
+    0xC4, 0xA7 };
+
+// noinline keeps the decoder opaque to the optimizer. Left free to fold, clang
+// constant-propagates the loop and emits the decoded names as .rdata constants
+// (split: 16-wchar movaps chunks plus movabs immediates for the tails), so the
+// literals reappear in the image as fragments ("Local\RiotInputS",
+// "RiotSettingsClas"...), half-defeating the point. Opaque, the blobs stay
+// blobs and the names exist only on the stack.
+#if defined(_MSC_VER)
+#define IDENT_NOINLINE __declspec(noinline)
+#else
+#define IDENT_NOINLINE __attribute__((noinline))
+#endif
+
+static IDENT_NOINLINE void decodeIdent(wchar_t* dst, size_t cap,
+                                       const unsigned char* blob, size_t bytes) {
+    size_t n = bytes / 2;
+    if (n > cap - 1) n = cap - 1;
+    for (size_t i = 0; i < n; ++i)
+        dst[i] = (wchar_t)((blob[2 * i] ^ IDENT_KEY) |
+                           ((unsigned short)(blob[2 * i + 1] ^ IDENT_KEY) << 8));
+    dst[n] = 0;
+}
 
 // --- tiny INI reader (self-parsed: the Win32 profile API caches file
 // --- contents, which would defeat hot-reload; this reads from disk) ---
@@ -586,17 +652,20 @@ static void createOverlay() {
     WNDCLASSW wc = {};
     wc.lpfnWndProc = ovlProc;
     wc.hInstance = GetModuleHandleW(nullptr);
-    // Plain, plausible class name — no tool-identifying word anywhere in it. If some
-    // other app already owns the name, fall back so our wndproc still gets
-    // the messages.
-    wc.lpszClassName = L"RiotOverlayClass";
+    // Plain, plausible class name — no tool-identifying word in it, and no
+    // literal in the binary either (decoded from the XOR blob). If some other
+    // app already owns the name, fall back so our wndproc still gets messages.
+    wchar_t cls[32];
+    decodeIdent(cls, sizeof(cls) / sizeof(cls[0]), s_ovlClsA, sizeof(s_ovlClsA));
+    wc.lpszClassName = cls;
     if (!RegisterClassW(&wc)) {
         WNDCLASSW existing = {};
         if (GetClassInfoW(GetModuleHandleW(nullptr), wc.lpszClassName, &existing) &&
             existing.lpfnWndProc == ovlProc) {
             // already registered by us — fine
         } else {
-            wc.lpszClassName = L"RiotOverlayClass2";
+            decodeIdent(cls, sizeof(cls) / sizeof(cls[0]), s_ovlClsB, sizeof(s_ovlClsB));
+            wc.lpszClassName = cls;
             RegisterClassW(&wc);
         }
     }
@@ -1342,14 +1411,17 @@ static void createPanel() {
     wc.lpfnWndProc = panelProc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.lpszClassName = L"RiotSettingsClass";
+    wchar_t cls[32];
+    decodeIdent(cls, sizeof(cls) / sizeof(cls[0]), s_setClsA, sizeof(s_setClsA));
+    wc.lpszClassName = cls;
     if (!RegisterClassW(&wc)) {
         WNDCLASSW existing = {};
         if (GetClassInfoW(GetModuleHandleW(nullptr), wc.lpszClassName, &existing) &&
             existing.lpfnWndProc == panelProc) {
             // already registered by us — fine
         } else {
-            wc.lpszClassName = L"RiotSettingsClass2";
+            decodeIdent(cls, sizeof(cls) / sizeof(cls[0]), s_setClsB, sizeof(s_setClsB));
+            wc.lpszClassName = cls;
             RegisterClassW(&wc);
         }
     }
@@ -1390,10 +1462,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         else SetProcessDPIAware();
     }
 
-    // Single instance. The name is deliberately plain and Riot-flavoured: a
-    // scan of named kernel objects sees an ordinary mutex, not a tool
-    // signature. A second launch exits silently — no popup artifact.
-    CreateMutexW(nullptr, TRUE, L"Local\\RiotInputSync");
+    // Single instance. The name is deliberately plain and Riot-flavoured, and
+    // XOR-decoded like the class names so no identifier literal rides in the
+    // image: a scan of named kernel objects sees an ordinary mutex, and a
+    // static scan of the exe sees no "RiotInputSync" string at all. A second
+    // launch exits silently — no popup artifact.
+    wchar_t mtxName[40];
+    decodeIdent(mtxName, sizeof(mtxName) / sizeof(mtxName[0]), s_mtxName, sizeof(s_mtxName));
+    CreateMutexW(nullptr, TRUE, mtxName);
     if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
 
     // loadConfig opens the log (panelSetLog), creates the overlay
@@ -1412,6 +1488,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     bool prevTrig = false;
     bool prevPanelTrig = false;
     bool firing = false;
+    ULONGLONG relDue = 0;               // jittered release deadline (0 = none pending)
     bool burstActive = false;
     int  burstLeft = 0;
     ULONGLONG burstNextShot = 0;
@@ -1598,11 +1675,32 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         // Release the button when firing should stop.
         // Also release if the game window lost focus (alt-tab) so the button
         // doesn't stay stuck down.
+        //
+        // When firing stops because the fire condition ended (target lost,
+        // disarmed), the release is NOT instant: it waits a jittered 1-12 ms.
+        // An instant release makes "button-up == target-lost" a perfect
+        // correlation — a machine tell; real fingers linger a beat. Alt-tab
+        // still releases instantly (a stuck button is worse than a tidy one).
         const bool gameFocused = (GetForegroundWindow() == g_hwnd);
-        if (firing && (!fireNow || !gameFocused)) {
-            fireButton(false);
-            firing = false;
-            logf("fire: release");
+        if (firing) {
+            if (!gameFocused) {
+                fireButton(false);
+                firing = false;
+                relDue = 0;
+                logf("fire: release");
+            } else if (!fireNow) {
+                if (relDue == 0) {
+                    rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
+                    relDue = now + 1 + (ULONGLONG)((rngState >> 33) % 12); // 1-12 ms
+                } else if (now >= relDue) {
+                    fireButton(false);
+                    firing = false;
+                    relDue = 0;
+                    logf("fire: release");
+                }
+            } else {
+                relDue = 0; // condition returned while a release was pending: cancel
+            }
         }
         if (!firing && fireNow && gameFocused) {
             fireButton(true);

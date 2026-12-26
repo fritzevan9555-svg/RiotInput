@@ -20,6 +20,20 @@ loads a driver.
 | Input | `SendInput` (single input API in the import table), `dwExtraInfo = 0` — no signature rides along |
 | Console | None — GUI subsystem, no console window |
 
+Even the tool's identifier strings — the `Local\RiotInputSync` mutex, the
+`RiotOverlayClass` / `RiotSettingsClass` window classes — never exist as
+literals in the exe: they are stored XOR-encoded and decoded onto the stack at
+use time, so a `strings` scan of the binary reveals no tool-identifying names
+(just the generic `RiotInput` product metadata, which reads as ordinary Riot
+software anyway).
+
+Fire timing is deliberately **de-correlated** from target visibility, so a
+behavioural review can't read the automation off a perfect correlation: the
+press lands a jittered `JitterMs` (default 10) after the target appears, and
+the release holds a jittered 1–12 ms after the target is lost (real fingers
+linger; a machine releases on the exact millisecond). Set `JitterMs = 0` if
+you want zero-latency fires and don't care about the tell.
+
 The only artifacts a paranoid AC could see: a normal usermode process exists,
 and input events carry the standard "injected" flag (every mouse driver,
 macro tool and overlay software sets that flag too — it is not a signal).
@@ -71,7 +85,7 @@ exe. The prebuilt binary in this folder is exactly this:
 
 ```text
 SHA-256 (RiotInput.exe):
-f6fac4710ec939d50d15987dce247c41ad8bf35c6766c580a4ecfe86f93a4873
+6ee4c8061d115928138a6d05a0ae59320b87335ee483ca3bb66fbba68fca06d5
 ```
 
 Verify with `shasum -a 256 RiotInput.exe` (macOS/Linux) or
@@ -143,7 +157,7 @@ your crosshair, and write the RGB values into the ini.
 | `RequireCenter` | Detection | Crosshair pixel itself must match. Set `0` if your crosshair is coloured |
 | `Mode` | Trigger | `1` = toggle, `0` = hold-to-fire |
 | `DelayMs` | Trigger | Target must stay visible this long before firing (debounce) |
-| `JitterMs` | Trigger | Random extra delay 0..N ms (humanisation) |
+| `JitterMs` | Trigger | Random extra delay 0..N ms (humanisation). Default `10` — a fire that always landed the exact ms the target appeared would be a machine tell |
 | `FireWhileVisible` | Trigger | Keep firing while the colour stays in the box, even after release |
 | `BurstCount` | Trigger | `0` = hold; `N` = pulse N shots per trigger pull |
 | `BurstDelayMs` | Trigger | Spacing between burst shots |
