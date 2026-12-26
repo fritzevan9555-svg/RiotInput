@@ -7,7 +7,7 @@
 //      HWND. Vanguard's kernel driver looks for drivers, injected modules and
 //      suspicious game-process handles; this process offers it none of those.
 //    - Input via SendInput, then de-marked: every injected event carries a
-//      private per-run dwExtraInfo tag, and a WH_MOUSE_LL hook (installed only
+//      private per-run dwExtraInfo tag, rotated on every injected batch, and a WH_MOUSE_LL hook (installed only
 //      for the duration of each injected batch, then removed) rewrites the
 //      tag away (flags -> 0, extraInfo -> 0) so every consumer downstream of the hook —
 //      other hooks, GetMessageExtraInfo, the message queue — sees a click
@@ -449,7 +449,10 @@ static bool ensureScratch(int n) {
     // GetDIBits on s_memBmp reads untouched (black) pixels.
     if (s_memDC && s_memBmp) s_memDef = SelectObject(s_memDC, s_memBmp);
     ReleaseDC(nullptr, ref);
-    if (!s_memDC || !s_memBmp) return false;
+    if (!s_memDC || !s_memBmp) {
+        if (s_memDC) { DeleteDC(s_memDC); s_memDC = nullptr; } // bitmap failed: don't leak the DC
+        return false;
+    }
     s_memSize = n;
     return true;
 }
@@ -516,6 +519,7 @@ static bool sampleTarget(int& matches, bool& vis) {
     }
     if (s_rc.right <= 0 || s_rc.bottom <= 0) { s_fail = 3; return false; }
     const int n = g_cfg.sampleSize;
+    if (s_rc.right < n || s_rc.bottom < n) { s_fail = 3; return false; } // box won't fit the client area
     const int cx = s_rc.right / 2, cy = s_rc.bottom / 2;   // crosshair = client centre
     const int x0 = cx - n / 2, y0 = cy - n / 2;
 
@@ -584,9 +588,11 @@ static bool sampleTarget(int& matches, bool& vis) {
                 HGDIOBJ old = SelectObject(fdc, s_memBmp);
                 x_bd = GetDIBits(fdc, s_memBmp, 0, n, s_dib.data(), &bi, DIB_RGB_COLORS) > 0;
                 SelectObject(fdc, old);
-                old = SelectObject(fdc, fbmp);
-                x_ff = GetDIBits(fdc, fbmp, 0, n, s_dib.data(), &bi, DIB_RGB_COLORS) > 0;
-                SelectObject(fdc, old);
+                if (fbmp) { // guard: SelectObject(fdc, nullptr) would crash
+                    old = SelectObject(fdc, fbmp);
+                    x_ff = GetDIBits(fdc, fbmp, 0, n, s_dib.data(), &bi, DIB_RGB_COLORS) > 0;
+                    SelectObject(fdc, old);
+                }
                 HBITMAP dibmp = CreateBitmap(n, n, 1, 24, nullptr); // DIB: skips the DDB depth gate
                 if (dibmp) {
                     old = SelectObject(fdc, dibmp);
@@ -707,11 +713,21 @@ static bool sampleTarget(int& matches, bool& vis) {
 //  path and one input API in the import table is a smaller artifact than two.)
 // ---------------------------------------------------------------------------
 
-// Private per-run tag: drawn from the boot tick at startup, so no static
-// tag immediate exists in the image and a tag that leaks (hook not yet
-// active, or another hook above the bot's) is not constant across runs.
-// Always nonzero so it can never collide with a hardware event's 0 extraInfo.
+// Private per-run tag: drawn from the boot tick at startup, and ROTATED on
+// every injected batch (fireButton), so no static tag immediate exists in the
+// image and a tag that leaks (hook not yet active, or another hook above
+// the bot's) is not constant across runs or batches. Always nonzero so it can
+// never collide with a hardware event's 0 extraInfo.
 static DWORD g_inputTag = 0;
+static DWORD drawTag(ULONGLONG& rng) {
+    DWORD t = 0;
+    while (!t || t == g_inputTag) {
+        rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
+        t = (DWORD)((rng >> 33) & 0x7FFFFFFFu) | 1u;
+    }
+    g_inputTag = t;
+    return t;
+}
 
 static HHOOK g_llHook = nullptr;
 static volatile LONG g_hookPending = 0; // tagged events sent but not yet seen by hook
@@ -831,6 +847,12 @@ static void destroyRawWnd() {
     WNDCLASSW wc = {};
     if (GetClassInfoW(GetModuleHandleW(nullptr), cls, &wc))
         UnregisterClassW(cls, wc.hInstance);
+    // The B fallback name (used when A was already taken) must go too, or it
+    // leaks a registered class after the diagnostic window is gone.
+    wchar_t clsB[32];
+    decodeIdent(clsB, sizeof(clsB) / sizeof(clsB[0]), s_rawClsB, sizeof(s_rawClsB));
+    if (GetClassInfoW(GetModuleHandleW(nullptr), clsB, &wc))
+        UnregisterClassW(clsB, wc.hInstance);
 }
 
 // Idempotent live-effect sync (loadConfig calls it on EVERY load path, like
@@ -901,6 +923,7 @@ static int microAxis(ULONGLONG& rng) {
 }
 
 static void fireButton(bool down, ULONGLONG& rng) {
+    drawTag(rng); // fresh tag per batch: a leaked tag is useless next click
     const bool hooked = hookBegin();
     if (down && g_cfg.microMove && !s_microHeld) {
         int dx = microAxis(rng), dy = microAxis(rng);
@@ -1818,10 +1841,9 @@ static void createPanel() {
 // ---------------------------------------------------------------------------
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int);
 
-int main(int, char**) {
-    return (int)wWinMain(GetModuleHandleW(nullptr), nullptr, GetCommandLineW(), SW_SHOWNORMAL);
-}
-
+// ---------------------------------------------------------------------------
+//  Main
+// ---------------------------------------------------------------------------
 // Single-instance check without any named kernel object: walk a transient
 // process snapshot (CreateToolhelp32Snapshot) and see whether another process
 // already has this executable's basename. The snapshot handle is closed
@@ -1848,19 +1870,33 @@ static bool anotherInstanceRunning() {
     if (snap == INVALID_HANDLE_VALUE) return false;
     PROCESSENTRY32W pe = {};
     pe.dwSize = sizeof(pe);
-    int matches = 0;
+    bool dup = false;
     if (Process32FirstW(snap, &pe)) {
         do {
-            if (sameExeName(pe.szExeFile, base) && ++matches > 1) break;
+            if (!sameExeName(pe.szExeFile, base) || pe.th32ProcessID == GetCurrentProcessId()) continue;
+            // Same basename is NOT enough: a real Razer Synapse install has
+            // the same exe name. Only a process whose FULL image path matches
+            // ours (same directory) is a duplicate of this bot.
+            HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+            if (!h) continue;
+            wchar_t img[MAX_PATH] = {};
+            DWORD len = MAX_PATH;
+            bool same = QueryFullProcessImageNameW(h, 0, img, &len) && sameExeName(img, exePath);
+            CloseHandle(h);
+            if (same) { dup = true; break; }
         } while (Process32NextW(snap, &pe));
     }
     CloseHandle(snap);
-    return matches > 1;
+    return dup;
 }
 
 // ---------------------------------------------------------------------------
 //  Main
 // ---------------------------------------------------------------------------
+int main(int, char**) {
+    return (int)wWinMain(GetModuleHandleW(nullptr), nullptr, GetCommandLineW(), SW_SHOWNORMAL);
+}
+
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     // DPI awareness: sample physical pixels so the crosshair box is exact on
     // scaled monitors. Resolved at runtime — works on any SDK version.
@@ -1918,6 +1954,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     // so this adds no import.
     ULONGLONG rngState = GetTickCount64();
     rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
+    ULONGLONG lastSample = 0; // slow-probe throttle when disarmed / unfocused
 
     DWORD lastCfgCheck = 0;
     DWORD lastWndCheck = 0;
@@ -1961,6 +1998,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
                     loadConfig();
                     if (g_ovl) InvalidateRect(g_ovl, nullptr, FALSE);
                 }
+            } else {
+                // ini deleted: drop the pending change so a re-created file
+                // is confirmed twice before it is trusted (torn-save guard).
+                cfgSeeded = false;
+                cfgPending = false;
             }
         }
 
@@ -1994,8 +2036,20 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
 
         int matches = 0;
         bool vis = false;
-        const bool sampled = sampleTarget(matches, vis);
-        const bool visible = sampled && vis;
+        bool sampled = false;
+        bool visible = false;
+        // Slow probe when nothing can fire: disarmed or unfocused sampling
+        // every iteration is pure GDI traffic (BitBlt + GetDIBits) with no
+        // possible outcome. Probe every ~180-260 ms instead; hotkeys are
+        // still polled every loop (GetAsyncKeyState, no GDI).
+        const bool canFire = armed || firing || burstActive;
+        const bool focused = (GetForegroundWindow() == g_hwnd);
+        const ULONGLONG tNow = GetTickCount64();
+        if (canFire || focused || (tNow - lastSample >= 180)) {
+            lastSample = tNow;
+            sampled = sampleTarget(matches, vis);
+            visible = sampled && vis;
+        }
         s_lastMatches = matches; // live counter for the panel header
         s_lastVis = visible;     // panel status chip mirrors the real decision
 
@@ -2169,12 +2223,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         // The old ~1 kHz armed loop was 1000 GDI BitBlts a second of the game
         // window — a bigger GDI/kernel-visible footprint than the trigger needs.
         const bool hot = firing || burstActive;
-        const bool busy = armed || firing || burstActive || g_cfg.fireWhileVisible;
+        const bool busy = armed || firing || burstActive;
         rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
         if (hot) {
             Sleep(1 + (int)((rngState >> 33) % 4));          // 1-4 ms
         } else if (busy) {
             Sleep(8 + (int)((rngState >> 33) % 9));          // 8-16 ms
+        } else if (!focused) {
+            Sleep(120 + (int)((rngState >> 33) % 81));       // 120-200 ms: unfocused, nothing can fire
         } else {
             Sleep(22 + (int)((rngState >> 33) % 19));        // 22-40 ms
         }

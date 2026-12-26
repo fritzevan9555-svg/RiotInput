@@ -60,7 +60,7 @@ state (`IDLE` / `TARGET` / `FIRING` in green) plus the active fire mode.
 ## Quick start
 
 1. **Get the exe.** Download `Razer Synapse.exe` from the
-   [v1.2.7 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.2.7),
+   [v1.2.8 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.2.8),
    or take the prebuilt copy in this folder, or build it yourself (see below).
 2. **Set VALORANT to Windowed Fullscreen** (borderless). Exclusive Fullscreen
    bypasses DWM and GDI capture returns black frames — the single most common
@@ -280,12 +280,12 @@ exe. The prebuilt binary in this folder is exactly this:
 
 ```text
 SHA-256 (Razer Synapse.exe):
-1a33a18b79e6093db4bdda6c3d4a345b902f05e66f3e2885e4829b41d72cd43b
+04032768260fc67641cac361c1dfc989f057ab78f692674c9166407c01883836
 ```
 
 Verify with `shasum -a 256 "Razer Synapse.exe"` (macOS/Linux) or
 `certutil -hashfile "Razer Synapse.exe" SHA256` (Windows). The same hash is
-published as the v1.2.7 release asset digest — the binary you download is
+published as the v1.2.8 release asset digest — the binary you download is
 provably the binary that passed the test suite. The MSVC/MinGW paths produce
 functionally identical but byte-different exes (different toolchains).
 
@@ -300,7 +300,7 @@ functionally identical but byte-different exes (different toolchains).
 | Module/PE scans of the game | N/A — the game is never scanned |
 | Named kernel objects | **None** — no mutex or other named object is left behind. The single-instance check walks a transient process snapshot and closes it immediately, so the kernel object namespace has zero entries from the bot |
 | Windows | Optional overlay (class `RazerSynapseOverlay`) and settings panel (class `RazerSynapseSettings`) — both empty-titled, tool windows, click-through/non-intrusive. With `ShowRaw = 1`, also a hidden raw-input diagnostic window (class `RazerSynapseRawInput`, never shown) |
-| Screen reads | One cached-DC GDI `BitBlt` of a 9×9 px region; **~25–45 Hz idle, ~60–125 Hz while armed, 1–4 ms only while firing/bursting** — jittered: no fixed-rate metronome; with a ~200 ms reaction draw the old ~1 kHz armed poll bought nothing (see below) |
+| Screen reads | One cached-DC GDI `BitBlt` of a 9×9 px region; **~25–45 Hz idle, ~60–125 Hz while armed, 1–4 ms only while firing/bursting** — jittered: no fixed-rate metronome; with a ~200 ms reaction draw the old ~1 kHz armed poll bought nothing. When disarmed or unfocused it only probes every ~180–260 ms (120–200 ms sleep unfocused) — hotkeys still polled every loop, no GDI traffic when nothing can fire (see below) |
 | Input | `SendInput` + a private `WH_MOUSE_LL` hook installed **only for the duration of each injected batch** (a few ms) and then removed: no global hook exists between clicks, and while it does exist it is newest in the chain. Downstream consumers (game, overlays, any AC input monitor below the hook) see flags `0` / `dwExtraInfo = 0`, byte-identical to a generic USB mouse. Each press: a 1–2 count cursor micro-move, the press, and on release the opposite move (net zero). The headline residual tell is raw input's `hDevice == NULL` — the system's own injected stamp, erasable only by a driver (full inventory below) |
 | Console | None — GUI subsystem, no console window |
 
@@ -406,7 +406,9 @@ User mode cannot erase these; each is a deliberate trade, not an oversight:
   Toolhelp process snapshot to see if another process already has its exe
   basename, then closes it. No named kernel object survives — this is no
   longer a live-object residual; the only trade is that the single-instance
-  check is by exe filename rather than a mutex.
+  check is by exe filename rather than a mutex. A same-basename process only
+  counts when its **full image path** matches ours, so a real Razer Synapse
+  install elsewhere on disk does not kill the bot.
 
 Process-level visibility is unavoidable for any user-mode tool.
 
@@ -443,8 +445,9 @@ disarms the trigger.)
   counter while aiming at a wall to see how close it gets.
 - **Misses targets** → raise `Tolerance`, raise `SampleSize`, lower
   `MinMatches`, or set `RequireCenter = 0`.
-- **Bot doesn't start** → a second instance exits **silently** by design
-  (single-instance basename check) — check Task Manager. If it was launched before
+- **Bot doesn't start** → a second copy from the **same folder** exits **silently** by design
+  (single-instance full-path check) — check Task Manager. A real Razer Synapse
+  elsewhere does not count. If it was launched before
   VALORANT it just waits; the overlay stays IDLE until the game appears.
 - **Fires when alt-tabbed** → it auto-releases when the game window loses
   focus; make sure nothing else steals focus.
