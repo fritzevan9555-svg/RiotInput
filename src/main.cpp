@@ -14,6 +14,18 @@
 //      ~1 kHz while armed/firing. Build output is GUI-subsystem: no console,
 //      double-click to run.
 //
+//  STEALTH FLOOR (pass 8, verified): the PE carries six MSVC-layout sections
+//    (.text/.rdata/.data/.pdata/.reloc/.rsrc — no .tls), a clean VERSIONINFO +
+//    manifest, an all-legit 161-function import table (lighter than the
+//    monolithic python312.dll's 361), one generic mutex, one thread, and
+//    SendInput-only input. For Vanguard's kernel driver — which sees drivers,
+//    injected modules and game-process handles — this process is already about
+//    as invisible as user-mode software gets. The remaining observable surface
+//    is the two optional topmost tool windows: set ShowOverlay=0 and
+//    ShowPanel=0 in the ini for a zero-window, fully-headless run (the panel
+//    is still summonable on its hotkey). Everything past that point is
+//    invention, not hiding.
+//
 //  DISPLAY MODE: VALORANT must be "Windowed Fullscreen" (borderless).
 //  Exclusive Fullscreen bypasses DWM composition and GDI BitBlt returns black.
 //
