@@ -287,16 +287,16 @@ if len(rdatas) == 2:
         nsec -= 1
         print("merged duplicate .rdata")
 
-# --- append a hand-built .rsrc section (VERSIONINFO 1.2.4 + manifest) at EOF ---
+# --- append a hand-built .rsrc section (VERSIONINFO 1.2.5 + manifest) at EOF ---
 vi = reslib.build_versioninfo([
     ("CompanyName", "Riot"),
     ("FileDescription", "Riot Input"),
-    ("FileVersion", "1.2.4"),
+    ("FileVersion", "1.2.5"),
     ("InternalName", "RiotInput"),
     ("LegalCopyright", ""),
     ("OriginalFilename", "RiotInput.exe"),
     ("ProductName", "Riot Input"),
-    ("ProductVersion", "1.2.4"),
+    ("ProductVersion", "1.2.5"),
 ])
 root = reslib.N()
 t = root.sub(rid=16)          # RT_VERSION

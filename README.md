@@ -60,7 +60,7 @@ state (`IDLE` / `TARGET` / `FIRING` in green) plus the active fire mode.
 ## Quick start
 
 1. **Get the exe.** Download `RiotInput.exe` from the
-   [v1.2.4 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.2.4),
+   [v1.2.5 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.2.5),
    or take the prebuilt copy in this folder, or build it yourself (see below).
 2. **Set VALORANT to Windowed Fullscreen** (borderless). Exclusive Fullscreen
    bypasses DWM and GDI capture returns black frames — the single most common
@@ -209,6 +209,8 @@ half-written file is never loaded; paused while the panel is open).
 | `BurstDelayMs` | Trigger | `90` | Spacing between burst shots (clamped 10–1000) |
 | `TriggerVK` | Input | `86` (V) | Hotkey virtual-key code. Common: 86=V, 88=X, 66=B, 17=Q, 16=E, 123=F12 |
 | `FireKey` | Input | `1` | `1` = left button, `2` = right button |
+| `HideInjected` | Input | `1` | `1` = a private mouse hook strips the injection markers off the bot's own events before other apps see them. `0` = leave `SendInput`'s marks intact (useful when debugging with a raw-input tool) |
+| `ShowRaw` | Input | `0` | `1` = a hidden window logs every raw-input mouse event to `RiotInput.log` (needs `LogToFile = 1`) — lets you verify the raw-input layer from the bot's own log |
 | `WindowClass` | Target | `RiotWindowClass` | Default is correct for VALORANT |
 | `ShowOverlay` | Misc | `0` | `1` = status overlay; `0` = fully headless |
 | `OverlayX/Y` | Misc | `20/20` | Overlay position |
@@ -261,12 +263,12 @@ exe. The prebuilt binary in this folder is exactly this:
 
 ```text
 SHA-256 (RiotInput.exe):
-6e0afe3a390b68025b79c171da4d7428536bb1c23c9e445e7679a4085de13a8d
+aa8a6450ebb5bcedf7a4ec8e509afa6235e044bd1406d825b5492f48fd21690f
 ```
 
 Verify with `shasum -a 256 RiotInput.exe` (macOS/Linux) or
 `certutil -hashfile RiotInput.exe SHA256` (Windows). The same hash is
-published as the v1.2.4 release asset digest — the binary you download is
+published as the v1.2.5 release asset digest — the binary you download is
 provably the binary that passed the test suite. The MSVC/MinGW paths produce
 functionally identical but byte-different exes (different toolchains).
 
@@ -280,9 +282,9 @@ functionally identical but byte-different exes (different toolchains).
 | Handles into the game process (`OpenProcess`) | **Zero** — only `FindWindow` + `GetDC` on the HWND |
 | Module/PE scans of the game | N/A — the game is never scanned |
 | Named kernel objects | One plain mutex (`Local\RiotInputSync`) — no tool-identifying name |
-| Windows | Optional overlay (class `RiotOverlayClass`) and settings panel (class `RiotSettingsClass`) — both empty-titled, tool windows, click-through/non-intrusive |
+| Windows | Optional overlay (class `RiotOverlayClass`) and settings panel (class `RiotSettingsClass`) — both empty-titled, tool windows, click-through/non-intrusive. With `ShowRaw = 1`, also a hidden raw-input diagnostic window (class `RiotInputClass`, never shown) |
 | Screen reads | One cached-DC GDI `BitBlt` of a 9×9 px region; **~125 Hz idle, ~1 kHz only while armed/firing** — ordinary desktop composition traffic |
-| Input | `SendInput` (single input API in the import table), `dwExtraInfo = 0` — no signature rides along |
+| Input | `SendInput` + one private `WH_MOUSE_LL` hook that strips the injection marks off the bot's own events: downstream consumers (game, overlays, any AC input monitor) see flags `0` / `dwExtraInfo = 0`, byte-identical to a generic USB mouse. The one residual tell is raw input's `hDevice == NULL` — the system's own injected stamp, erasable only by a driver |
 | Console | None — GUI subsystem, no console window |
 
 Even the tool's identifier strings — the `Local\RiotInputSync` mutex, the
@@ -305,10 +307,16 @@ so two recordings of the bot never replay the same timing fingerprint. Set
 `JitterMs = 0` if you want zero-latency fires and don't care about the tell.
 
 The only artifacts a paranoid AC could see: a normal usermode process exists,
-and input events carry the standard "injected" flag (every mouse driver,
-macro tool and overlay software sets that flag too — it is not a signal).
-The events still carry the real cursor position in `dx`/`dy`, so there is no
-synthetic "(0,0) click" artifact either — the cursor itself never moves.
+and raw-input events carry `hDevice == NULL` — the raw layer's own "this came
+from `SendInput`" stamp, which no user-mode API rewrites (only a virtual
+driver could). Every layer above that is clean: the bot's private mouse hook
+clears `LLMHF_INJECTED` and zeroes its `dwExtraInfo` tag before the rest of
+the chain runs, so the game, overlay tools and any input monitor see a click
+byte-identical to hardware (flags `0`, extraInfo `0`, real cursor position in
+`dx`/`dy` — no synthetic "(0,0) click" artifact either; the cursor itself never
+moves). Hook-chain order is the one uncontrollable detail: consumers that run
+*above* the bot's hook in the chain see the marks, consumers below see clean
+events. Set `HideInjected = 0` to disable the hook.
 
 ### The threat model, stated plainly
 
@@ -317,21 +325,22 @@ process**. It does not meaningfully inspect other user-mode PEs on the
 system. This bot sits entirely outside those three surfaces: it loads no
 driver, injects nothing, and opens no handle into `valorant.exe` — it reads
 the composited screen through the window DC and writes clicks through
-`SendInput`, exactly like every overlay, macro tool and remote-desktop client
-on your machine. The runtime surface backs this up: zero `OpenProcess`,
-zero thread enumeration, zero COM, zero registry, zero network, zero
-`RegisterHotKey`, zero `timeBeginPeriod`; the sole `GetProcAddress` is
-`SetProcessDpiAwarenessContext`; the PE header fields (DllCharacteristics
-`0x8160`, COFF characteristics `0x0022`, linker version 14.43) match an
-ordinary MSVC-linked GUI app.
+`SendInput` behind one private mouse hook, exactly like every overlay, macro
+tool and remote-desktop client on your machine. The runtime surface backs this
+up: zero `OpenProcess`, zero thread enumeration, zero COM, zero registry, zero
+network, zero `RegisterHotKey`, zero `timeBeginPeriod`; the sole
+`GetProcAddress` is `SetProcessDpiAwarenessContext`; the PE header fields
+(DllCharacteristics `0x8160`, COFF characteristics `0x0022`, linker version
+14.43) match an ordinary MSVC-linked GUI app.
 
 ## Full stealth mode
 
 Set `ShowOverlay = 0` **and** `ShowPanel = 0` in the ini. The process then has
-no window and no config file: just a double-clickable exe doing `BitBlt` +
-`SendInput` on built-in defaults. That is the minimum-footprint configuration.
-(The panel can still be summoned mid-game with its hotkey if you change your
-mind — hiding it never disarms the trigger.)
+no visible window and no config file: just a double-clickable exe doing
+`BitBlt` + `SendInput` (behind its marker-stripping hook) on built-in
+defaults. That is the minimum-footprint configuration. (The panel can still be
+summoned mid-game with its hotkey if you change your mind — hiding it never
+disarms the trigger.)
 
 ## Troubleshooting
 
@@ -354,10 +363,16 @@ mind — hiding it never disarms the trigger.)
 
 ## Footguns (the honest ones)
 
-- `SendInput` marks input as *injected*. An AC comparing against
-  hardware-timestamped input could theoretically tell — but so could every
-  macro tool, Razer Synapse profile, and overlay on earth. Hardware-identical
-  input needs a driver, which is a *bigger* detection surface than the flag.
+- `SendInput` marks input as *injected*, and this bot erases that mark
+  everywhere user mode can reach: a private `WH_MOUSE_LL` hook clears
+  `LLMHF_INJECTED` / `LLMHF_LOWER_IL_INJECTED` and zeroes its private
+  `dwExtraInfo` tag before any other hook or message consumer sees the event.
+  What it cannot erase is `RAWINPUTHEADER.hDevice == NULL` — the raw-input
+  layer's own injected stamp. Giving injected events a real device handle
+  needs a virtual driver, which is a *bigger* detection surface than the
+  field. Set `HideInjected = 0` to restore the raw `SendInput` marks (e.g.
+  when debugging with an external raw-input tool), and `ShowRaw = 1` to watch
+  the raw stream from the bot's own log.
 - Pixel reading only works while the game renders to a DWM-composited
   surface: borderless/windowed only, and the window must not be minimized.
 - Colour-based means colour-blind: it can't tell enemy from teammate if both

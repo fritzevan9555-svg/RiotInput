@@ -118,7 +118,7 @@ def _blob_len(node):
 MANIFEST = (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
     '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">\r\n'
-    '  <assemblyIdentity type="win32" name="RiotInput" version="1.2.4.0"'
+    '  <assemblyIdentity type="win32" name="RiotInput" version="1.2.5.0"'
     ' processorArchitecture="amd64"/>\r\n'
     '  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">\r\n'
     '    <security>\r\n'
@@ -146,7 +146,7 @@ def vs_string(key, val):
     body = u16(vlen) + u16(1) + kb + u16(0) + val.encode("utf-16-le") + b"\x00\x00"
     return u16(2 + len(body)) + body     # wLength = real struct size
 
-def vs_fixedfileinfo(ver=(1, 2, 4, 0)):
+def vs_fixedfileinfo(ver=(1, 2, 5, 0)):
     # The REAL VS_FIXEDFILEINFO: 13 x u32 = 52 bytes, leading with the
     # signature 0xFEEF04BD. Version fields pack (major<<16)|minor and
     # (build<<16)|revision. (An earlier build of this function was shifted
@@ -170,7 +170,7 @@ def vs_fixedfileinfo(ver=(1, 2, 4, 0)):
     b += u32(0)              # dwFileDateLS
     return b
 
-def build_versioninfo(strings, ver=(1, 2, 4, 0)):
+def build_versioninfo(strings, ver=(1, 2, 5, 0)):
     # Every version struct: wLength, wValueLength, wType, szKey(NUL-terminated),
     # Padding(2). Children follow immediately (no alignment between them).
     def vstruct(key, value, wValueLength, wType):

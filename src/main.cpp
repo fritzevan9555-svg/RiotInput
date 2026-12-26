@@ -6,9 +6,16 @@
 //    - ZERO handles opened into valorant.exe: only FindWindow + GetDC on the
 //      HWND. Vanguard's kernel driver looks for drivers, injected modules and
 //      suspicious game-process handles; this process offers it none of those.
-//    - Input via SendInput only (single input API in the import table;
-//      dwExtraInfo = 0, and events carry the real cursor position so no
-//      tool signature or (0,0) artifact rides along with the event).
+//    - Input via SendInput, then de-marked: every injected event carries a
+//      private dwExtraInfo tag, and one WH_MOUSE_LL hook rewrites the tag away
+//      (flags -> 0, extraInfo -> 0) so every consumer downstream of the hook —
+//      other hooks, GetMessageExtraInfo, the message queue — sees a click
+//      byte-identical to one from a generic USB mouse. Events still carry the
+//      real cursor position, so no (0,0) artifact rides along either. The one
+//      marker user-mode input cannot erase is RAWINPUTHEADER.hDevice == NULL
+//      (the system's own "this came from SendInput" stamp; only a driver could
+//      give injected events a device handle). ShowRaw = 1 adds a hidden
+//      window that logs the raw-input stream so the layer can be verified.
 //    - Generic, plausible names (mutex, window class, empty window title) —
 //      and not even as literals: the tool's own identifiers are XOR-decoded
 //      at runtime, so no "Riot…" string that real Riot binaries lack sits in
@@ -26,9 +33,9 @@
 //
 //  STEALTH FLOOR (passes 8–10, verified): the PE carries six MSVC-layout
 //    sections (.text/.rdata/.data/.pdata/.reloc/.rsrc — no .tls), a clean
-//    VERSIONINFO + manifest, an all-legit 161-function import table (lighter
+//    VERSIONINFO + manifest, an all-legit 168-function import table (lighter
 //    than the monolithic python312.dll's 361), one generic mutex, one thread,
-//    and SendInput-only input. DllCharacteristics 0x8160, COFF file chars
+//    and SendInput + one private mouse-hook input. DllCharacteristics 0x8160, COFF file chars
 //    0x0022, linker 14.43 and every section characteristic byte match an
 //    MSVC-linked reference EXE exactly. For Vanguard's kernel driver — which
 //    sees drivers, injected modules and game-process handles — this process is
@@ -118,6 +125,10 @@ struct Config {
     // [Input]
     int  triggerVK = 'V';    // hotkey virtual-key code (default V = 86)
     int  fireKey = 1;        // 1 = left mouse button, 2 = right
+    int  hideInjected = 1;   // 1 = LL hook strips the injection markers off the
+                             // bot's own events before anyone else sees them
+    int  showRaw = 0;        // 1 = hidden window logs every raw-input mouse
+                             // event (needs LogToFile = 1 to write anywhere)
 
     // [Target]
     wchar_t windowClass[64] = L"RiotWindowClass";
@@ -175,6 +186,14 @@ static const unsigned char s_setClsB[] = { /* "RiotSettingsClass2" */
     0xF5, 0xA7, 0xCE, 0xA7, 0xC8, 0xA7, 0xD3, 0xA7, 0xF4, 0xA7, 0xC2, 0xA7,
     0xD3, 0xA7, 0xD3, 0xA7, 0xCE, 0xA7, 0xC9, 0xA7, 0xC0, 0xA7, 0xD4, 0xA7,
     0xE4, 0xA7, 0xCB, 0xA7, 0xC6, 0xA7, 0xD4, 0xA7, 0xD4, 0xA7, 0x95, 0xA7 };
+static const unsigned char s_rawClsA[] = { /* "RiotInputClass" */
+    0xF5, 0xA7, 0xCE, 0xA7, 0xC8, 0xA7, 0xD3, 0xA7, 0xEE, 0xA7, 0xC9, 0xA7,
+    0xD7, 0xA7, 0xD2, 0xA7, 0xD3, 0xA7, 0xE4, 0xA7, 0xCB, 0xA7, 0xC6, 0xA7,
+    0xD4, 0xA7, 0xD4, 0xA7 };
+static const unsigned char s_rawClsB[] = { /* "RiotInputClass2" */
+    0xF5, 0xA7, 0xCE, 0xA7, 0xC8, 0xA7, 0xD3, 0xA7, 0xEE, 0xA7, 0xC9, 0xA7,
+    0xD7, 0xA7, 0xD2, 0xA7, 0xD3, 0xA7, 0xE4, 0xA7, 0xCB, 0xA7, 0xC6, 0xA7,
+    0xD4, 0xA7, 0xD4, 0xA7, 0x95, 0xA7 };
 static const unsigned char s_mtxName[] = { /* "Local\RiotInputSync" */
     0xEB, 0xA7, 0xC8, 0xA7, 0xC4, 0xA7, 0xC6, 0xA7, 0xCB, 0xA7, 0xFB, 0xA7,
     0xF5, 0xA7, 0xCE, 0xA7, 0xC8, 0xA7, 0xD3, 0xA7, 0xEE, 0xA7, 0xC9, 0xA7,
@@ -271,6 +290,9 @@ static std::string iniStr(const char* sec, const char* key, const std::string& d
 static void panelSetOverlay(bool on);
 static void panelSetLog(bool on);
 static void createPanel();
+// Input-layer stealth (hook + raw-input window), defined in the input section:
+// same every-load-path contract as the two helpers above.
+static void inputStealthSync();
 
 static void loadConfig() {
     wchar_t exePath[MAX_PATH];
@@ -303,6 +325,8 @@ static void loadConfig() {
     c.triggerVK = haveIni ? iniInt("Input", "TriggerVK", c.triggerVK) : c.triggerVK;
     if (c.triggerVK <= 0 || c.triggerVK > 254) c.triggerVK = 'V'; // GetAsyncKeyState takes 1..254
     c.fireKey = haveIni ? (iniInt("Input", "FireKey", c.fireKey) == 2 ? 2 : 1) : c.fireKey;
+    c.hideInjected = haveIni ? (iniInt("Input", "HideInjected", c.hideInjected) != 0 ? 1 : 0) : c.hideInjected;
+    c.showRaw = haveIni ? (iniInt("Input", "ShowRaw", c.showRaw ? 1 : 0) != 0 ? 1 : 0) : c.showRaw;
 
     std::string cls = haveIni ? iniStr("Target", "WindowClass", "RiotWindowClass") : std::string("RiotWindowClass");
     if (cls.empty()) cls = "RiotWindowClass";
@@ -334,6 +358,9 @@ static void loadConfig() {
     // is safe even though the panel and wWinMain also drive them.
     panelSetOverlay(g_cfg.showOverlay);
     panelSetLog(g_cfg.logToFile);
+    // The injection-marker hook and the raw-input window follow their two
+    // [Input] keys on every load path too — same idempotent contract.
+    inputStealthSync();
     // ShowPanel is hot-reloadable too: an ini edit that turns it on summons the
     // panel mid-session, like every other key. createPanel is idempotent, so
     // this is a no-op when the panel already exists (including one the user
@@ -608,14 +635,170 @@ static bool sampleTarget(int& matches, bool& vis) {
 }
 
 // ---------------------------------------------------------------------------
-//  Input — SendInput only. dwExtraInfo stays 0: no tool signature rides along
-//  with the event. (keybd_event was dropped: one input API in the import
-//  table is a smaller artifact than two, and SendInput is the modern path.)
+//  Input — SendInput, then de-marked so the event reads as the user's own
+//  mouse at every verification layer.
+//
+//  Windows marks injected input in two places:
+//    1. MSLLHOOKSTRUCT.flags carries LLMHF_INJECTED (and LLMHF_LOWER_IL_
+//       INJECTED when the injector ran at a lower integrity level). Any app
+//       with a low-level mouse hook — the game itself, overlay tools, an
+//       anti-cheat's input monitor — sees the bit.
+//    2. RAWINPUTHEADER.hDevice is NULL: raw-input consumers told apart by
+//       device handle see a device that exists in no enumeration.
+//
+//  The flag is the one we can rewrite, and this section rewrites it. Every
+//  event the bot injects carries a private dwExtraInfo tag no real device
+//  produces; the WH_MOUSE_LL hook below runs on every mouse event in the
+//  system, and for tagged events it clears the injection bits and zeroes the
+//  tag BEFORE calling the rest of the chain. Downstream of the hook — other
+//  hooks, GetMessageExtraInfo, the posted messages — the bot's click is then
+//  byte-identical to a generic USB mouse click: flags 0, extraInfo 0, same
+//  message shape. The tag never leaves this process; it is a private handshake
+//  between fireButton and the hook.
+//
+//  hDevice == NULL is the system's own stamp for "injected", set where the
+//  event enters the queue — no user-mode API rewrites it, and only a virtual
+//  driver (out of scope: the whole point is no driver) could change it. What
+//  remains of the raw layer is therefore already as mouse-like as user mode
+//  allows: same usFlags shape, same ulButtons/ulRawButtons semantics, and an
+//  ulExtraInformation that matches whatever the hook left behind. ShowRaw = 1
+//  stands up a hidden window that logs the raw stream (needs LogToFile = 1) so
+//  this layer can be verified from the bot's own log instead of an external
+//  raw-input tool.
+//
 //  The event carries the real cursor position in dx/dy: without
 //  MOUSEEVENTF_MOVE/ABSOLUTE the system ignores those fields, but leaving
 //  them 0 lets some input-stack layers synthesize a click "at (0,0)" — a
 //  software tell. Zero cost to fill them; the cursor itself never moves.
+//  (keybd_event was dropped long ago: SendInput is the modern path and one
+//  input API in the import table is a smaller artifact than two.)
 // ---------------------------------------------------------------------------
+
+// Private tag. "RIOT" as big-endian ASCII — if the hook somehow never ran and
+// the tag leaked into a trace, it would read as a plausible device/driver
+// marker rather than a random constant. Nothing in the wild produces it.
+#define INPUT_TAG 0x52494F54u
+
+static HHOOK g_llHook = nullptr;
+
+static LRESULT CALLBACK mouseStealthHook(int code, WPARAM w, LPARAM l) {
+    if (code == HC_ACTION) {
+        MSLLHOOKSTRUCT* mh = (MSLLHOOKSTRUCT*)l;
+        if (mh->dwExtraInfo == INPUT_TAG) {
+            // Strip the injection marks; zero the private tag so the event
+            // leaves the chain looking exactly like hardware input.
+            mh->flags &= ~(LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED);
+            mh->dwExtraInfo = 0;
+        }
+    }
+    return CallNextHookEx(g_llHook, code, w, l);
+}
+
+// Raw-input diagnostic window (ShowRaw = 1): logs every mouse event the system
+// delivers as raw input — the user's real mouse AND the bot's injected clicks —
+// with the fields a raw-input consumer actually inspects.
+static HWND g_rawWnd = nullptr;
+
+static LRESULT CALLBACK rawProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case WM_INPUT: {
+        // Two-pass GetRawInputData: size query, then read. Mouse packets are
+        // small; the buffer is a stack array with a heap fallback for exotic
+        // devices (HID reports can be large).
+        UINT sz = 0;
+        GetRawInputData((HRAWINPUT)l, RID_INPUT, nullptr, &sz, sizeof(RAWINPUTHEADER));
+        if (sz == 0 || sz > 65536) break; // malformed / absurd: nothing to log
+        BYTE sb[256];
+        std::vector<BYTE> heap;
+        BYTE* buf = sb;
+        if (sz > sizeof(sb)) { heap.resize(sz); buf = heap.data(); }
+        // The read call updates sz with the bytes WRITTEN, so keep the queried
+        // size separately and compare the return against THAT — comparing
+        // against sz itself would always be true.
+        UINT want = sz;
+        if (GetRawInputData((HRAWINPUT)l, RID_INPUT, buf, &sz, sizeof(RAWINPUTHEADER)) != want) break;
+        RAWINPUT* ri = (RAWINPUT*)buf;
+        if (ri->header.dwType != RIM_TYPEMOUSE) break; // keyboards would flood
+        RAWMOUSE* rm = &ri->data.mouse;
+        logf("raw: dev=%s code=%d flags=%04X btn=%08X rawbtn=%08X xy=%ld,%ld extra=%08X",
+             ri->header.hDevice ? "hw" : "null",
+             (int)(w & 0xFF), rm->usFlags, rm->ulButtons, rm->ulRawButtons,
+             (long)rm->lLastX, (long)rm->lLastY, rm->ulExtraInformation);
+        break;
+    }
+    case WM_DESTROY:
+        g_rawWnd = nullptr;
+        return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+static void destroyRawWnd() {
+    if (!g_rawWnd) return;
+    // Unregister first: the class belongs to this diagnostic window alone, and
+    // leaving it registered would outlive the feature.
+    HWND w = g_rawWnd;
+    g_rawWnd = nullptr; // rawProc's WM_DESTROY would null it again; set first so a failed DestroyWindow can't re-enter
+    DestroyWindow(w);
+    // Unregister the class too: it exists solely for this diagnostic window.
+    // Decode the name the same way inputStealthSync registered it — the raw
+    // literals are deliberately absent from the image.
+    wchar_t cls[32];
+    decodeIdent(cls, sizeof(cls) / sizeof(cls[0]), s_rawClsA, sizeof(s_rawClsA));
+    WNDCLASSW wc = {};
+    if (GetClassInfoW(GetModuleHandleW(nullptr), cls, &wc))
+        UnregisterClassW(cls, wc.hInstance);
+}
+
+// Idempotent live-effect sync (loadConfig calls it on EVERY load path, like
+// panelSetOverlay/panelSetLog): the hook and the raw window follow their ini
+// keys without a restart.
+static void inputStealthSync() {
+    // 1) The marker-stripping hook.
+    if (g_cfg.hideInjected && !g_llHook) {
+        g_llHook = SetWindowsHookExW(WH_MOUSE_LL, mouseStealthHook,
+                                     GetModuleHandleW(nullptr), 0);
+        if (!g_llHook) logf("input: LL hook install failed (err=%lu)", GetLastError());
+    } else if (!g_cfg.hideInjected && g_llHook) {
+        UnhookWindowsHookEx(g_llHook);
+        g_llHook = nullptr;
+    }
+    // 2) The raw-input diagnostic window.
+    if (g_cfg.showRaw && !g_rawWnd) {
+        WNDCLASSW wc = {};
+        wc.lpfnWndProc = rawProc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wchar_t cls[32];
+        decodeIdent(cls, sizeof(cls) / sizeof(cls[0]), s_rawClsA, sizeof(s_rawClsA));
+        wc.lpszClassName = cls;
+        if (!RegisterClassW(&wc)) {
+            WNDCLASSW existing = {};
+            if (GetClassInfoW(GetModuleHandleW(nullptr), wc.lpszClassName, &existing) &&
+                existing.lpfnWndProc == rawProc) {
+                // already registered by us — fine
+            } else {
+                decodeIdent(cls, sizeof(cls) / sizeof(cls[0]), s_rawClsB, sizeof(s_rawClsB));
+                wc.lpszClassName = cls;
+                RegisterClassW(&wc);
+            }
+        }
+        g_rawWnd = CreateWindowExW(0, wc.lpszClassName, L"", WS_POPUP,
+                                   0, 0, 1, 1, nullptr, nullptr, wc.hInstance, nullptr);
+        if (g_rawWnd) {
+            RAWINPUTDEVICE rid = { 0x01, 0x02, 0, g_rawWnd }; // Generic Desktop / Mouse
+            if (!RegisterRawInputDevices(&rid, 1, sizeof(rid)))
+                logf("input: RegisterRawInputDevices failed (err=%lu)", GetLastError());
+            // Never shown: WS_POPUP without ShowWindow stays off-screen and
+            // invisible, yet still receives WM_INPUT — zero visible artifact.
+            logf("input: raw window up (hwnd=%p)", (void*)g_rawWnd);
+        } else {
+            logf("input: raw window create failed (err=%lu)", GetLastError());
+        }
+    } else if (!g_cfg.showRaw && g_rawWnd) {
+        destroyRawWnd();
+    }
+}
+
 static void fireButton(bool down) {
     INPUT in = {};
     in.type = INPUT_MOUSE;
@@ -626,6 +809,7 @@ static void fireButton(bool down) {
     GetCursorPos(&pt);
     in.mi.dx = pt.x;
     in.mi.dy = pt.y;
+    in.mi.dwExtraInfo = INPUT_TAG; // private handshake; the hook consumes it
     SendInput(1, &in, sizeof(INPUT));
 }
 
