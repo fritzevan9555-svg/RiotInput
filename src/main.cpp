@@ -531,10 +531,11 @@ static bool sampleTarget(int& matches, bool& vis, bool jitterOk = false) {
     if (!s_rng2Seeded) { s_rng2 = GetTickCount64() * 6364136223846793005ULL + 1442695040888963407ULL; s_rng2Seeded = true; }
     if (!g_hwnd || !IsWindow(g_hwnd)) { s_fail = 1; return false; }
 
-    // Client rect is cached 250 ms (resolution changes are rare; window
-    // changes are detected via the owner handle).
+    // Client rect is cached ~200-300 ms (jittered: a fixed 250 ms refresh
+    // is a metronome; resolution changes are rare and the owner handle
+    // detects window changes immediately).
     const ULONGLONG t64 = GetTickCount64();
-    if (g_hwnd != s_rcOwner || t64 - s_rcAt >= 250 || s_rc.right <= 0 || s_rc.bottom <= 0) {
+    if (g_hwnd != s_rcOwner || t64 - s_rcAt >= 200 + (t64 % 101) || s_rc.right <= 0 || s_rc.bottom <= 0) {
         if (!GetClientRect(g_hwnd, &s_rc)) { s_fail = 2; return false; }
         s_rcOwner = g_hwnd;
         s_rcAt = t64;
@@ -1994,6 +1995,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         auto fn = ntdll ? (NtSetInfoThreadFn)GetProcAddress(ntdll, "NtSetInformationThread") : nullptr;
         if (fn) { ULONG hide = 1; fn(GetCurrentThread(), 0x11, &hide, sizeof(hide)); }
     }
+    // PEB debugger flags: BeingDebugged (PEB+0x02) and NtGlobalFlag
+    // (PEB+0xBC, 0x70 = FLG_DEBUG_PROCESS). Clearing them fools the
+    // usual IsDebuggerPresent / PEB checks; costs nothing and needs no
+    // import. x64 PEB is at GS:0x60.
+    {
+        void* peb = (void*)__readgsqword(0x60);
+        if (peb) {
+            *(BYTE*)((BYTE*)peb + 0x02) = 0;
+            *(DWORD*)((BYTE*)peb + 0xBC) = 0;
+        }
+    }
 
     // loadConfig opens the log (panelSetLog), creates the overlay
     // (panelSetOverlay) and honours ShowPanel (createPanel) itself, so the
@@ -2103,7 +2115,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         // keep looking so the bot attaches the moment VALORANT appears — even
         // if another app holds focus, and even while the panel is open (the
         // ini hot-reload above is panel-gated; this is not).
-        if (!g_classBound && nowMs - lastWndCheck >= 500) {
+        if (!g_classBound && nowMs - lastWndCheck >= 450 + (nowMs % 101)) {
             lastWndCheck = nowMs;
             const HWND cand = FindWindowW(g_cfg.windowClass, nullptr);
             if (cand) {
@@ -2128,7 +2140,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         const bool canFire = armed || firing || burstActive;
         const bool focused = (GetForegroundWindow() == g_hwnd);
         const ULONGLONG tNow = GetTickCount64();
-        if (canFire || focused || (tNow - lastSample >= 180)) {
+        if (canFire || focused || (tNow - lastSample >= 180 + (tNow % 81))) {
             lastSample = tNow;
             sampled = sampleTarget(matches, vis, !armed && !firing && !burstActive);
             visible = sampled && vis;
@@ -2314,7 +2326,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         const bool busy = armed || firing || burstActive;
         // Dormant thread priority when nothing can fire: an idle process in
         // Task Manager, not a metronome hogging a core.
-        const int wantPrio = (armed || firing || burstActive || g_cfg.showPanel) ? 0 : -1;
+        const int wantPrio = (armed || firing || burstActive || (g_panel && IsWindowVisible(g_panel))) ? 0 : -1;
         if (wantPrio != lastPrio) {
             if (SetThreadPriority(GetCurrentThread(), wantPrio)) lastPrio = wantPrio;
         }
@@ -2325,11 +2337,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             Sleep(1 + (int)((rngState >> 33) % 4));          // 1-4 ms
         } else if (busy) {
             // Occasional glance-away pause: a human does not poll forever.
-            if (((rngState >> 33) % 100) < 3) Sleep(80 + (int)((rngState >> 33) % 41));
-            else Sleep(8 + (int)((rngState >> 33) % 9));      // 8-16 ms
+            // Advance the PRNG before the second draw so the pause length
+            // is not a fixed function of the decision draw.
+            if (((rngState >> 33) % 100) < 3) {
+                rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
+                Sleep(80 + (int)((rngState >> 33) % 41));
+            } else Sleep(8 + (int)((rngState >> 33) % 9));      // 8-16 ms
         } else if (!focused) {
             Sleep(120 + (int)((rngState >> 33) % 81));       // 120-200 ms: unfocused, nothing can fire
         } else if (((rngState >> 33) % 100) < 3) {
+            rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
             Sleep(60 + (int)((rngState >> 33) % 31));        // occasional idle glance-away (3%)
         } else {
             Sleep(22 + (int)((rngState >> 33) % 19));        // 22-40 ms
