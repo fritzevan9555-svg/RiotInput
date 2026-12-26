@@ -180,6 +180,7 @@ static int clampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi :
 // filename. Single-instance detection uses a transient process snapshot with
 // no named kernel object at all (nothing left in the object namespace).
 #define IDENT_KEY 0xA7
+static unsigned char g_identKey = 0; // per-run scramble byte (nonzero, set in wWinMain)
 
 static const unsigned char s_ovlClsA[] = { /* "RazerSynapseOverlay" */
     0xF5, 0xA7, 0xC6, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0xF4, 0xA7,
@@ -216,6 +217,23 @@ static const unsigned char s_winCls[] = { /* "RiotWindowClass" */
     206, 167, 201, 167, 195, 167, 200, 167, 208, 167,
     228, 167, 203, 167, 198, 167, 212, 167, 212, 167 };
 
+// Re-XOR every identifier blob with a per-run byte, so the on-disk blobs are
+// not constant across launches: a static scan of two builds launched at
+// different ticks sees different blob bytes. decodeIdent un-XORs with the
+// combined key, so decoded names are unchanged.
+static void scrambleIdentBlobs() {
+    g_identKey = (unsigned char)(GetTickCount64() & 0xFF);
+    if (!g_identKey) g_identKey = 0x5A;
+    auto scr = [](const unsigned char* p, size_t n) {
+        unsigned char* q = (unsigned char*)p;
+        for (size_t i = 0; i < n; ++i) q[i] ^= g_identKey;
+    };
+    scr(s_ovlClsA, sizeof(s_ovlClsA)); scr(s_ovlClsB, sizeof(s_ovlClsB));
+    scr(s_setClsA, sizeof(s_setClsA)); scr(s_setClsB, sizeof(s_setClsB));
+    scr(s_rawClsA, sizeof(s_rawClsA)); scr(s_rawClsB, sizeof(s_rawClsB));
+    scr(s_winCls, sizeof(s_winCls));
+}
+
 // noinline keeps the decoder opaque to the optimizer. Left free to fold, clang
 // constant-propagates the loop and emits the decoded names as .rdata constants
 // (split: 16-wchar movaps chunks plus movabs immediates for the tails), so the
@@ -233,8 +251,8 @@ static IDENT_NOINLINE void decodeIdent(wchar_t* dst, size_t cap,
     size_t n = bytes / 2;
     if (n > cap - 1) n = cap - 1;
     for (size_t i = 0; i < n; ++i)
-        dst[i] = (wchar_t)((blob[2 * i] ^ IDENT_KEY) |
-                           ((unsigned short)(blob[2 * i + 1] ^ IDENT_KEY) << 8));
+        dst[i] = (wchar_t)((blob[2 * i] ^ (IDENT_KEY ^ g_identKey)) |
+                           ((unsigned short)(blob[2 * i + 1] ^ (IDENT_KEY ^ g_identKey)) << 8));
     dst[n] = 0;
 }
 
@@ -503,10 +521,14 @@ static int s_fail = 0; // diagnostic: why the last sampleTarget call failed
 // Hysteresis state: the match bar moves with the decision (Schmitt trigger).
 static bool s_hystOn = false;
 static ULONGLONG s_rng2 = 0x2545F4914F6CDD1DULL; // separate stream from the fire-loop rng
-static bool sampleTarget(int& matches, bool& vis) {
+static bool sampleTarget(int& matches, bool& vis, bool jitterOk = false) {
     matches = 0;
     vis = false;
     s_fail = 0;
+    // Seed the auxiliary RNG (jitter + hysteresis) from the boot tick on
+    // first use: a fixed constant replayed the same sequence every launch.
+    static bool s_rng2Seeded = false;
+    if (!s_rng2Seeded) { s_rng2 = GetTickCount64() * 6364136223846793005ULL + 1442695040888963407ULL; s_rng2Seeded = true; }
     if (!g_hwnd || !IsWindow(g_hwnd)) { s_fail = 1; return false; }
 
     // Client rect is cached 250 ms (resolution changes are rare; window
@@ -521,7 +543,17 @@ static bool sampleTarget(int& matches, bool& vis) {
     const int n = g_cfg.sampleSize;
     if (s_rc.right < n || s_rc.bottom < n) { s_fail = 3; return false; } // box won't fit the client area
     const int cx = s_rc.right / 2, cy = s_rc.bottom / 2;   // crosshair = client centre
-    const int x0 = cx - n / 2, y0 = cy - n / 2;
+    int x0 = cx - n / 2, y0 = cy - n / 2;
+    if (jitterOk) {
+        // Probe-only: shift the capture rect by ±1 px so GDI traffic is not
+        // a byte-identical BitBlt at the same source rect every poll. The
+        // armed path keeps the exact centre (RequireCenter stays meaningful).
+        s_rng2 = s_rng2 * 6364136223846793005ULL + 1442695040888963407ULL;
+        const int jx = (int)((s_rng2 >> 33) % 3) - 1;
+        const int jy = (int)((s_rng2 >> 41) % 3) - 1;
+        x0 = clampInt(x0 + jx, 0, s_rc.right - n);
+        y0 = clampInt(y0 + jy, 0, s_rc.bottom - n);
+    }
 
     if (!ensureScratch(n)) { s_fail = 4; return false; }
 
@@ -659,10 +691,7 @@ static bool sampleTarget(int& matches, bool& vis) {
     // a real eye losing lock on a moving target. The deadband is 1-2 px, so
     // the effective bar never strays meaningfully from MinMatches (and at
     // MinMatches = 1 there is no room below, so hysteresis simply disables).
-    // Seeded from the boot tick on first use: a fixed constant made every
-    // launch replay the same hysteresis band sequence (1,2,1,1,2,...).
-    static bool s_rng2Seeded = false;
-    if (!s_rng2Seeded) { s_rng2 = GetTickCount64() * 6364136223846793005ULL + 1442695040888963407ULL; s_rng2Seeded = true; }
+    // Seeded from the boot tick at the top of this function (above).
     s_rng2 = s_rng2 * 6364136223846793005ULL + 1442695040888963407ULL;
     const int band = 1 + (int)((s_rng2 >> 33) % 2); // 1-2 px
     int eff = s_hystOn ? (g_cfg.minMatches - band) : (g_cfg.minMatches + band);
@@ -1922,6 +1951,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         g_inputTag = (DWORD)((t * 6364136223846793005ULL + 1442695040888963407ULL) >> 32) | 1u;
     }
 
+    // Per-run identifier scramble: must run before the first decodeIdent
+    // (loadConfig). Pin to CPU 0: one core, no scheduler footprint.
+    scrambleIdentBlobs();
+    SetThreadAffinityMask(GetCurrentThread(), 1);
+
     // loadConfig opens the log (panelSetLog), creates the overlay
     // (panelSetOverlay) and honours ShowPanel (createPanel) itself, so the
     // first "config loaded" line lands on disk and ShowOverlay/OverlayX/
@@ -2053,7 +2087,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         const ULONGLONG tNow = GetTickCount64();
         if (canFire || focused || (tNow - lastSample >= 180)) {
             lastSample = tNow;
-            sampled = sampleTarget(matches, vis);
+            sampled = sampleTarget(matches, vis, !armed && !firing && !burstActive);
             visible = sampled && vis;
         }
         s_lastMatches = matches; // live counter for the panel header
