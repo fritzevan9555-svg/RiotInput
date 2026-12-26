@@ -7,7 +7,8 @@
 //      HWND. Vanguard's kernel driver looks for drivers, injected modules and
 //      suspicious game-process handles; this process offers it none of those.
 //    - Input via SendInput only (single input API in the import table;
-//      dwExtraInfo = 0, so no tool signature rides along with the event).
+//      dwExtraInfo = 0, and events carry the real cursor position so no
+//      tool signature or (0,0) artifact rides along with the event).
 //    - Generic, plausible names (mutex, window class, empty window title) —
 //      and not even as literals: the tool's own identifiers are XOR-decoded
 //      at runtime, so no "Riot…" string that real Riot binaries lack sits in
@@ -16,9 +17,12 @@
 //      it only ramps to ~1 kHz while armed/firing. Build output is
 //      GUI-subsystem: no console, double-click to run.
 //    - Fire timing is de-correlated from target visibility: a jittered onset
-//      (JitterMs, default 10) and a jittered release holdover (1-12 ms) stop
-//      "button-down == target-appears" / "button-up == target-lost" from
-//      being perfect correlations — the two tells a behavioural review reads.
+//      (JitterMs, default 10), a jittered release holdover (1-12 ms),
+//      threshold hysteresis on the match count (the visible<->lost edge smears
+//      across 1-2 px instead of flipping on one fixed bar) and 0-3 ms of
+//      burst-cadence jitter stop "button-down == target-appears" /
+//      "button-up == target-lost" / "every transition at the same pixel count"
+//      from being perfect correlations — the tells a behavioural review reads.
 //
 //  STEALTH FLOOR (passes 8–10, verified): the PE carries six MSVC-layout
 //    sections (.text/.rdata/.data/.pdata/.reloc/.rsrc — no .tls), a clean
@@ -433,10 +437,16 @@ static bool ensurePrintScratch(int w, int h) {
     return true;
 }
 
-// Returns true if sampling succeeded; sets `matches` to the pixel count.
+// Returns true if sampling succeeded; sets `matches` to the raw pixel count
+// and `vis` to the bot's visible decision (which includes threshold
+// hysteresis — see below).
 static int s_fail = 0; // diagnostic: why the last sampleTarget call failed
-static bool sampleTarget(int& matches) {
+// Hysteresis state: the match bar moves with the decision (Schmitt trigger).
+static bool s_hystOn = false;
+static ULONGLONG s_rng2 = 0x2545F4914F6CDD1DULL; // separate stream from the fire-loop rng
+static bool sampleTarget(int& matches, bool& vis) {
     matches = 0;
+    vis = false;
     s_fail = 0;
     if (!g_hwnd || !IsWindow(g_hwnd)) { s_fail = 1; return false; }
 
@@ -579,7 +589,21 @@ static bool sampleTarget(int& matches) {
             count = 0; // crosshair pixel itself must be the target colour
     }
 
+    // Threshold hysteresis (Schmitt trigger): a single fixed bar makes every
+    // visible<->lost transition land on the exact same pixel count, and the
+    // fire cadence inherits that deterministic edge. Instead, while "visible"
+    // the bar drops by a small deadband (re-rolled each poll); while
+    // "invisible" it rises. Transitions then smear across a few counts, like
+    // a real eye losing lock on a moving target. The deadband is 1-2 px, so
+    // the effective bar never strays meaningfully from MinMatches (and at
+    // MinMatches = 1 there is no room below, so hysteresis simply disables).
+    s_rng2 = s_rng2 * 6364136223846793005ULL + 1442695040888963407ULL;
+    const int band = 1 + (int)((s_rng2 >> 33) % 2); // 1-2 px
+    int eff = s_hystOn ? (g_cfg.minMatches - band) : (g_cfg.minMatches + band);
+    if (eff < 1) eff = 1;
     matches = count;
+    vis = (count >= eff);
+    s_hystOn = vis;
     return true;
 }
 
@@ -587,6 +611,10 @@ static bool sampleTarget(int& matches) {
 //  Input — SendInput only. dwExtraInfo stays 0: no tool signature rides along
 //  with the event. (keybd_event was dropped: one input API in the import
 //  table is a smaller artifact than two, and SendInput is the modern path.)
+//  The event carries the real cursor position in dx/dy: without
+//  MOUSEEVENTF_MOVE/ABSOLUTE the system ignores those fields, but leaving
+//  them 0 lets some input-stack layers synthesize a click "at (0,0)" — a
+//  software tell. Zero cost to fill them; the cursor itself never moves.
 // ---------------------------------------------------------------------------
 static void fireButton(bool down) {
     INPUT in = {};
@@ -594,6 +622,10 @@ static void fireButton(bool down) {
     in.mi.dwFlags = (g_cfg.fireKey == 2)
         ? (down ? MOUSEEVENTF_RIGHTBUTTONDOWN : MOUSEEVENTF_RIGHTBUTTONUP)
         : (down ? MOUSEEVENTF_LEFTBUTTONDOWN : MOUSEEVENTF_LEFTBUTTONUP);
+    POINT pt = { 0, 0 };
+    GetCursorPos(&pt);
+    in.mi.dx = pt.x;
+    in.mi.dy = pt.y;
     SendInput(1, &in, sizeof(INPUT));
 }
 
@@ -908,7 +940,8 @@ static void flushIniPending() {
 //  pill toggles, sliders with live readouts, segmented control, hotkey
 //  capture. No comctl32, no extra DLL imports.
 // ---------------------------------------------------------------------------
-static int s_lastMatches = 0;      // live sampler state for the header
+static int  s_lastMatches = 0;     // live sampler state for the header
+static bool s_lastVis = false;     // the bot's actual visible decision (post-hysteresis)
 
 static void panelFonts() {
     if (g_fUi) return;
@@ -1035,9 +1068,9 @@ static void paintPanel(HWND h) {
     fillR(mem, accent, RGB(g_cfg.targetR, g_cfg.targetG, g_cfg.targetB));
     RECT tr = { 24, 10, 300, 44 };
     text(mem, tr, L"RIOT INPUT", g_fHdr, RGB(235, 235, 240), 0);
-    // live status chip
-    const wchar_t* st = s_lastMatches >= g_cfg.minMatches ? L"TARGET" : L"idle";
-    COLORREF stc = s_lastMatches >= g_cfg.minMatches ? COn : CSub;
+    // live status chip — mirrors the bot's actual decision, hysteresis included
+    const wchar_t* st = s_lastVis ? L"TARGET" : L"idle";
+    COLORREF stc = s_lastVis ? COn : CSub;
     RECT sr = { wr.right - 190, 14, wr.right - 60, 40 };
     text(mem, sr, st, g_fUiB, stc, 1);
     RECT mr = { wr.right - 120, 14, wr.right - 44, 40 };
@@ -1571,9 +1604,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         prevTrig = trigDown;
 
         int matches = 0;
-        const bool sampled = sampleTarget(matches);
-        const bool visible = sampled && (matches >= g_cfg.minMatches);
+        bool vis = false;
+        const bool sampled = sampleTarget(matches, vis);
+        const bool visible = sampled && vis;
         s_lastMatches = matches; // live counter for the panel header
+        s_lastVis = visible;     // panel status chip mirrors the real decision
 
         // Diagnostic (LogToFile only): once per second, dump sampler state.
         {
@@ -1654,7 +1689,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
                     rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
                     Sleep(1 + (int)((rngState >> 33) % 4));   // 1-4 ms hold
                     fireButton(false);
-                    burstNextShot = now + (ULONGLONG)g_cfg.burstDelayMs;
+                    // Inter-shot spacing: burstDelayMs plus a 0-3 ms random
+                    // offset. A metronome-exact cadence is a machine tell;
+                    // no real burster holds a perfect interval.
+                    rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
+                    burstNextShot = now + (ULONGLONG)g_cfg.burstDelayMs
+                                    + (ULONGLONG)(int)((rngState >> 33) % 4);
                     if (--burstLeft <= 0) { burstActive = false; needRearm = true; }
                 }
                 // fireNow stays false: burst shots are pulses, never a hold

@@ -29,14 +29,19 @@ software anyway).
 
 Fire timing is deliberately **de-correlated** from target visibility, so a
 behavioural review can't read the automation off a perfect correlation: the
-press lands a jittered `JitterMs` (default 10) after the target appears, and
-the release holds a jittered 1–12 ms after the target is lost (real fingers
-linger; a machine releases on the exact millisecond). Set `JitterMs = 0` if
-you want zero-latency fires and don't care about the tell.
+press lands a jittered `JitterMs` (default 10) after the target appears, the
+release holds a jittered 1–12 ms after the target is lost (real fingers
+linger; a machine releases on the exact millisecond), the visible↔lost
+decision carries 1–2 px of threshold hysteresis (the edge smears across a
+few match counts instead of flipping on one fixed bar), and burst shots get
+0–3 ms of cadence jitter (no metronome-exact intervals). Set `JitterMs = 0`
+if you want zero-latency fires and don't care about the tell.
 
 The only artifacts a paranoid AC could see: a normal usermode process exists,
 and input events carry the standard "injected" flag (every mouse driver,
 macro tool and overlay software sets that flag too — it is not a signal).
+The events still carry the real cursor position, so there is no synthetic
+"(0,0) click" artifact either.
 
 ## Requirements
 
@@ -85,7 +90,7 @@ exe. The prebuilt binary in this folder is exactly this:
 
 ```text
 SHA-256 (RiotInput.exe):
-6ee4c8061d115928138a6d05a0ae59320b87335ee483ca3bb66fbba68fca06d5
+40525192531387833f91af3a41e8f9cbf60d5682f4e277661eb4cfc0805befdc
 ```
 
 Verify with `shasum -a 256 RiotInput.exe` (macOS/Linux) or
