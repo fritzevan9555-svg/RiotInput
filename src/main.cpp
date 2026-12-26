@@ -813,7 +813,9 @@ static void hookEnd() {
     // try again on the next event rather than dropping a click un-stripped.
     const ULONGLONG start = GetTickCount64();
     // Jittered drain budget: a fixed 250 ms timeout is itself a metronome.
-    const ULONGLONG drainMs = 180 + (GetTickCount64() >> 33) % 141; // 180-320 ms
+    // (GetTickCount64() >> 33 is 0 for any realistic uptime, so draw the
+    // jitter from the low bits instead.)
+    const ULONGLONG drainMs = 180 + (GetTickCount64() % 141); // 180-320 ms
     while (g_hookPending > 0 && GetTickCount64() - start < drainMs) {
         MSG m;
         PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE);
@@ -1983,6 +1985,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
                                      bits[(size_t)(GetTickCount64() % (ULONGLONG)nb)]);
         }
     }
+    // Hide the thread from debuggers (NtSetInformationThread,
+    // ThreadHideFromDebugger = 0x11). Resolved via GetProcAddress so no
+    // ntdll import is added to the static table; harmless if absent.
+    {
+        typedef LONG(NTAPI* NtSetInfoThreadFn)(HANDLE, ULONG, PVOID, ULONG);
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        auto fn = ntdll ? (NtSetInfoThreadFn)GetProcAddress(ntdll, "NtSetInformationThread") : nullptr;
+        if (fn) { ULONG hide = 1; fn(GetCurrentThread(), 0x11, &hide, sizeof(hide)); }
+    }
 
     // loadConfig opens the log (panelSetLog), creates the overlay
     // (panelSetOverlay) and honours ShowPanel (createPanel) itself, so the
@@ -2080,8 +2091,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         // wasn't open yet at launch). Throttled: while no window exists the
         // pump can spin at ~1 kHz, and an unthrottled FindWindowW + log line
         // per iteration floods the log file.
-        if ((!g_hwnd || !IsWindow(g_hwnd)) && GetTickCount64() - s_findTry >= 500) {
-            s_findTry = GetTickCount64();
+        if ((!g_hwnd || !IsWindow(g_hwnd)) && GetTickCount64() >= s_findTry) {
+            // Jittered re-acquire: next attempt in 450-550 ms, not a flat
+            // 500 ms metronome.
+            s_findTry = GetTickCount64() + 450 + (GetTickCount64() % 101);
             findGameWindow();
         }
 
@@ -2254,7 +2267,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         // An instant release makes "button-up == target-lost" a perfect
         // correlation — a machine tell; real fingers linger a beat. Alt-tab
         // still releases instantly (a stuck button is worse than a tidy one).
-        const bool gameFocused = (GetForegroundWindow() == g_hwnd);
+        const bool gameFocused = focused; // reuse the loop's one foreground query
         if (firing) {
             if (!gameFocused) {
                 fireButton(false, rngState);
