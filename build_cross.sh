@@ -57,10 +57,23 @@ pe = struct.unpack_from("<I", d, 0x3C)[0]
 opt = pe + 24
 ts = int(time.time())
 struct.pack_into("<I", d, pe + 8, ts)                 # plausible link-time stamp
+# Linker version: lld stamps 14.0; the reference MSVC link.exe (VS2022) carries
+# 14.43. Match it exactly — scanners compare this against real MSVC builds.
+struct.pack_into("<BB", d, opt + 2, 14, 43)      # MajorLinkerVersion, MinorLinkerVersion
+# ASLR: DYNAMIC_BASE (0x0040) lives in DllCharacteristics (opt+70), where lld
+# already sets it; be defensive in case a future toolchain drops it. COFF
+# Characteristics (pe+22) is a DIFFERENT bit space, where 0x0040 means
+# IMAGE_FILE_16_BIT_MACHINE. Zig lld stamps that onto a PE32+ image —
+# self-contradictory, and MSVC link.exe never sets it (file chars 0x0022). Clear
+# it; the loader keys 64-bit-ness off the optional-header magic, not this bit.
+dc_off = opt + 70
+dc = struct.unpack_from("<H", d, dc_off)[0]
+if not (dc & 0x0040):
+    struct.pack_into("<H", d, dc_off, dc | 0x0040)
 co = pe + 22
 chars = struct.unpack_from("<H", d, co)[0]
-if not (chars & 0x40):
-    struct.pack_into("<H", d, co, chars | 0x40)   # DYNAMIC_BASE (ASLR)
+if chars & 0x0040:
+    struct.pack_into("<H", d, co, chars & ~0x0040)
 # MSVC-conformant stack default: Zig's lld stamps a 16 MiB reserve (its own
 # default); link.exe carries 1 MiB / 4 KiB, which is what virtually every
 # MSVC-linked exe shows. Commit is already 0x1000 — align the reserve only.
@@ -354,8 +367,8 @@ s = (s + (n & 0xFFFF) + (n >> 16)) & 0xFFFFFFFF
 struct.pack_into("<I", d, csum_off, s)
 
 open(p, "wb").write(d)
-print(f"patched: ASLR on, debug dir stripped, {total} strings scrubbed, "
-      f".rsrc appended (rva=0x{rva:x}, {len(blob)} bytes), "
+print(f"patched: ASLR on, COFF chars 0x0022, linker 14.43, debug dir stripped, "
+      f"{total} strings scrubbed, .rsrc appended (rva=0x{rva:x}, {len(blob)} bytes), "
       f"dir12 zeroed, checksum=0x{s:08x}")
 PYEOF
 else
