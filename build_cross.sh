@@ -344,12 +344,16 @@ if nras < 3:
     struct.pack_into("<I", d, opt + 108, 16)
 struct.pack_into("<II", d, opt + 112 + 2 * 8, rva, raw_sz)
 
-# --- zero reserved data-directory slot 12 ---
-# LLD registers the whole IAT extent there ({rva, size}); MSVC link.exe never
-# fills slots 12-15 and the loader ignores them, but a strict scanner reads a
-# non-zero reserved slot as a non-MSVC tell. The IAT data itself stays put —
-# the import descriptors' FirstThunk pointers still reference it.
-struct.pack_into("<II", d, opt + 112 + 12 * 8, 0, 0)
+# --- data-directory slot 12: Import Address Table extent ---
+# MSVC link.exe FILLS slot 12 with {IAT_rva, IAT_size} — the contiguous IAT
+# extent. Verified against three MSVC binaries (pythonw.exe, python312.dll,
+# vcruntime140.dll): in every case size == imported_funcs*8 + descriptors*8
+# (the per-DLL null terminators), and rva points at the first IAT thunk. An
+# earlier pass zeroed slot 12 on the (wrong) premise that MSVC leaves it empty;
+# that made us differ from MSVC, not match it. LLD emits the same {rva, size}
+# pair natively, so we now leave it untouched. Slots 13-15 stay reserved/zero.
+# The IAT data itself is unchanged — the import descriptors' FirstThunk
+# pointers still reference it.
 
 # --- PE checksum, computed LAST over the fully patched image ---
 # link.exe always writes one; tool builds often leave 0. Standard algorithm:
@@ -369,7 +373,7 @@ struct.pack_into("<I", d, csum_off, s)
 open(p, "wb").write(d)
 print(f"patched: ASLR on, COFF chars 0x0022, linker 14.43, debug dir stripped, "
       f"{total} strings scrubbed, .rsrc appended (rva=0x{rva:x}, {len(blob)} bytes), "
-      f"dir12 zeroed, checksum=0x{s:08x}")
+      f"dir12 IAT extent kept, checksum=0x{s:08x}")
 PYEOF
 else
     echo "warning: python3 not found — skipping PE patch (ASLR/debug strings remain)"

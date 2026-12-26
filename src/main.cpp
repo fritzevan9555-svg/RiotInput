@@ -1535,7 +1535,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
                 // the clicks stop, not "the rest of the burst keeps firing".
                 if (burstActive && armed && now >= burstNextShot) {
                     fireButton(true);
-                    Sleep(1);
+                    // Vary the button down-time: a constant ~1 ms hold on every
+                    // burst shot is a machine fingerprint (no two real clicks
+                    // share an identical duration). Advance the PRNG so each
+                    // shot gets a fresh hold, and keep it to a few ms so the
+                    // burst cadence stays dominated by burstDelayMs.
+                    rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
+                    Sleep(1 + (int)((rngState >> 33) % 4));   // 1-4 ms hold
                     fireButton(false);
                     burstNextShot = now + (ULONGLONG)g_cfg.burstDelayMs;
                     if (--burstLeft <= 0) { burstActive = false; needRearm = true; }
