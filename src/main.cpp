@@ -659,6 +659,10 @@ static bool sampleTarget(int& matches, bool& vis) {
     // a real eye losing lock on a moving target. The deadband is 1-2 px, so
     // the effective bar never strays meaningfully from MinMatches (and at
     // MinMatches = 1 there is no room below, so hysteresis simply disables).
+    // Seeded from the boot tick on first use: a fixed constant made every
+    // launch replay the same hysteresis band sequence (1,2,1,1,2,...).
+    static bool s_rng2Seeded = false;
+    if (!s_rng2Seeded) { s_rng2 = GetTickCount64() * 6364136223846793005ULL + 1442695040888963407ULL; s_rng2Seeded = true; }
     s_rng2 = s_rng2 * 6364136223846793005ULL + 1442695040888963407ULL;
     const int band = 1 + (int)((s_rng2 >> 33) % 2); // 1-2 px
     int eff = s_hystOn ? (g_cfg.minMatches - band) : (g_cfg.minMatches + band);
@@ -779,7 +783,7 @@ static void hookEnd() {
     // drain somehow times out, leave it installed (marks stay stripped) and
     // try again on the next event rather than dropping a click un-stripped.
     const ULONGLONG start = GetTickCount64();
-    while (g_hookPending > 0 && GetTickCount64() - start < 100) {
+    while (g_hookPending > 0 && GetTickCount64() - start < 250) {
         MSG m;
         PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE);
         Sleep(0);
@@ -1955,6 +1959,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     ULONGLONG rngState = GetTickCount64();
     rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
     ULONGLONG lastSample = 0; // slow-probe throttle when disarmed / unfocused
+    const ULONGLONG tStart = GetTickCount64(); // startup grace: no fire for 1.5 s
+    int lastPrio = 2; // sentinel: SetThreadPriority not yet called
 
     DWORD lastCfgCheck = 0;
     DWORD lastWndCheck = 0;
@@ -1977,7 +1983,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         // A change is only applied after two consecutive identical observations
         // (mtime AND size): a single poll can catch an editor mid-save with a
         // truncated or half-written file, which would load a torn config.
-        DWORD nowMs = GetTickCount();
+        DWORD nowMs = (DWORD)GetTickCount64(); // GetTickCount64 only: one import
         const bool panelVisible = g_panel && IsWindowVisible(g_panel);
         if (nowMs - lastCfgCheck >= 500 && !panelVisible) {
             lastCfgCheck = nowMs;
@@ -2128,7 +2134,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
 
             if (g_cfg.burstCount > 0) {
                 // burst mode: one burst per trigger event, button pulsed per shot
-                if (delayOk && !burstActive && !needRearm && armed) {
+                if (delayOk && !burstActive && !needRearm && armed
+                    && now - tStart >= 1500) { // startup grace
                     burstActive = true;
                     burstLeft = g_cfg.burstCount;
                     burstNextShot = now; // first shot fires immediately
@@ -2157,7 +2164,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
                 // fireNow stays false: burst shots are pulses, never a hold
             } else {
                 // hold mode: press-and-hold fire
-                fireNow = armed && delayOk;
+                fireNow = armed && delayOk && now - tStart >= 1500; // startup grace
                 if (g_cfg.fireWhileVisible && firing && visible) fireNow = true;
             }
         } else {
@@ -2224,11 +2231,21 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         // window — a bigger GDI/kernel-visible footprint than the trigger needs.
         const bool hot = firing || burstActive;
         const bool busy = armed || firing || burstActive;
+        // Dormant thread priority when nothing can fire: an idle process in
+        // Task Manager, not a metronome hogging a core.
+        const int wantPrio = (armed || firing || burstActive || g_cfg.showPanel) ? 0 : -1;
+        if (wantPrio != lastPrio) {
+            if (SetThreadPriority(GetCurrentThread(), wantPrio)) lastPrio = wantPrio;
+        }
         rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
-        if (hot) {
+        if (!g_classBound && !panelVisible) {
+            Sleep(250 + (int)((rngState >> 33) % 151));      // 250-400 ms: no game window
+        } else if (hot) {
             Sleep(1 + (int)((rngState >> 33) % 4));          // 1-4 ms
         } else if (busy) {
-            Sleep(8 + (int)((rngState >> 33) % 9));          // 8-16 ms
+            // Occasional glance-away pause: a human does not poll forever.
+            if (((rngState >> 33) % 100) < 3) Sleep(80 + (int)((rngState >> 33) % 41));
+            else Sleep(8 + (int)((rngState >> 33) % 9));      // 8-16 ms
         } else if (!focused) {
             Sleep(120 + (int)((rngState >> 33) % 81));       // 120-200 ms: unfocused, nothing can fire
         } else {
