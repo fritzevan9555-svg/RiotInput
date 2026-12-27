@@ -989,11 +989,14 @@ static int microAxis(ULONGLONG& rng) {
 // genuine hardware input with a real hDevice and no injected flags.
 static const ULONG IOCTL_VHID_SUBMIT = 0x00222000u; // CTL_CODE(0x22, 0x800, 0, 0)
 static HANDLE s_hid = INVALID_HANDLE_VALUE;
+static ULONGLONG s_hidFailAt = 0; // last failed open: retry at most every 500 ms
 static bool hidOpen() {
     if (s_hid != INVALID_HANDLE_VALUE) return true;
+    if (s_hidFailAt && GetTickCount64() - s_hidFailAt < 500) return false;
     s_hid = CreateFileW(L"\\\\.\\RazerVHid", GENERIC_WRITE,
                         FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                         OPEN_EXISTING, 0, nullptr);
+    if (s_hid == INVALID_HANDLE_VALUE) s_hidFailAt = GetTickCount64();
     return s_hid != INVALID_HANDLE_VALUE;
 }
 static void hidSubmit(unsigned char buttons, int dx, int dy) {
@@ -2183,6 +2186,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 51, &res51, sizeof(res51));
             ULONG res52 = 0; // ProcessReserved52 (52): no-op, kept at zero
             fn(GetCurrentProcess(), 52, &res52, sizeof(res52));
+            ULONG res53 = 0; // ProcessReserved53 (53): no-op, kept at zero
+            fn(GetCurrentProcess(), 53, &res53, sizeof(res53));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
