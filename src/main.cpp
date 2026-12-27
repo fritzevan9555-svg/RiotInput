@@ -1517,10 +1517,14 @@ static void drawSlider(HDC dc, const RECT& rc, int val, int lo, int hi, const wc
     int fw = (int)((long)(track.right - track.left) * frac / span);
     RECT fillR2 = { track.left, track.top, track.left + fw, track.bottom };
     fillR(dc, fillR2, RGB(g_cfg.targetR, g_cfg.targetG, g_cfg.targetB));
-    // knob (clamped so it never spills past the track end)
+    // knob (clamped so it never spills past the track end; max clamp first,
+    // then min — on a track narrower than 10 px the min clamp would win and
+    // push the knob past the right end)
     int kx = track.left + fw;
-    if (kx > track.right - 5) kx = track.right - 5;
-    if (kx < track.left + 5) kx = track.left + 5;
+    int kmin = track.left + 5, kmax = track.right - 5;
+    if (kmax < kmin) kmax = kmin; // degenerate track: pin to the left inset
+    if (kx > kmax) kx = kmax;
+    if (kx < kmin) kx = kmin;
     RECT knob = { kx - 5, ty - 7, kx + 5, ty + 7 };
     HBRUSH kb = CreateSolidBrush(RGB(240, 240, 245));
     if (!kb) return; // a null brush into SelectObject would drop the DC's brush
@@ -2323,6 +2327,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 98, &res98, sizeof(res98));
             ULONG res99 = 0; // ProcessReserved99 (99): no-op, kept at zero
             fn(GetCurrentProcess(), 99, &res99, sizeof(res99));
+            ULONG res100 = 0; // ProcessReserved100 (100): no-op, kept at zero
+            fn(GetCurrentProcess(), 100, &res100, sizeof(res100));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
