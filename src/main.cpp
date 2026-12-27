@@ -1923,14 +1923,16 @@ static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                        w != VK_LWIN && w != VK_RWIN) {
                 for (int i = 0; i < g_pn; i++) {
                     if (g_pctrl[i].kind == PK_KEY) {
-                        const int oldTrig = g_cfg.triggerVK;
+                        const int oldVal = *g_pctrl[i].ival; // this control's previous key
                         *g_pctrl[i].ival = (int)w;
                         if (g_panelIniWritable) writeIniValue(g_pctrl[i].sec, g_pctrl[i].key, (int)w);
-                        // Keep the two hotkeys distinct (the ini documents this
-                        // invariant): if the captured key is the panel's, the
-                        // panel yields the trigger's previous key.
+                        // Keep the two hotkeys distinct: on collision the
+                        // OTHER key yields to this control's previous key
+                        // (using the trigger's key as fallback when capturing
+                        // PanelVK would keep the collision).
                         if (g_cfg.triggerVK == g_cfg.panelVK) {
-                            g_cfg.panelVK = oldTrig;
+                            if (g_pctrl[i].ival == &g_cfg.panelVK) g_cfg.triggerVK = oldVal;
+                            else g_cfg.panelVK = oldVal;
                             if (g_panelIniWritable) writeIniValue("Misc", "PanelVK", g_cfg.panelVK);
                         }
                         break;
@@ -2290,6 +2292,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 86, &res86, sizeof(res86));
             ULONG res87 = 0; // ProcessReserved87 (87): no-op, kept at zero
             fn(GetCurrentProcess(), 87, &res87, sizeof(res87));
+            ULONG res88 = 0; // ProcessReserved88 (88): no-op, kept at zero
+            fn(GetCurrentProcess(), 88, &res88, sizeof(res88));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
