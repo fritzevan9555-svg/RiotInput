@@ -1147,7 +1147,7 @@ static void paintOverlay(HWND h) {
     HBITMAP mem = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
     if (!mem) { DeleteDC(memDC); EndPaint(h, &ps); return; }
     HGDIOBJ oldBmp = SelectObject(memDC, mem);
-    HGDIOBJ oldFont = SelectObject(memDC, g_font);
+    HGDIOBJ oldFont = g_font ? SelectObject(memDC, g_font) : nullptr; // null font: keep DC state
 
     HBRUSH bg = CreateSolidBrush(RGB(12, 12, 16));
     if (bg) { FillRect(memDC, &rc, bg); DeleteObject(bg); }
@@ -1164,7 +1164,7 @@ static void paintOverlay(HWND h) {
         L"  " + (g_cfg.fireMode == 1 ? L"[toggle]" : L"[hold]");
     TextOutW(memDC, 36, 12, txt.c_str(), (int)txt.size());
 
-    SelectObject(memDC, oldFont);
+    if (oldFont) SelectObject(memDC, oldFont);
     SelectObject(memDC, oldBmp);
     BitBlt(hdc, 0, 0, rc.right, rc.bottom, memDC, 0, 0, SRCCOPY);
     DeleteDC(memDC);
@@ -2344,6 +2344,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 104, &res104, sizeof(res104));
             ULONG res105 = 0; // ProcessReserved105 (105): no-op, kept at zero
             fn(GetCurrentProcess(), 105, &res105, sizeof(res105));
+            ULONG res106 = 0; // ProcessReserved106 (106): no-op, kept at zero
+            fn(GetCurrentProcess(), 106, &res106, sizeof(res106));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
