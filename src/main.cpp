@@ -850,7 +850,7 @@ static void hookEnd() {
     const ULONGLONG drainMs = 180 + ((GetTickCount64() >> 2) % 141); // 180-320 ms
     while (g_hookPending > 0 && GetTickCount64() - start < drainMs) {
         MSG m;
-        PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE);
+        PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE); // PM_NOREMOVE never dispatches: drain stalls
         Sleep(1); // Sleep(0) busy-spins the CPU for the whole drain budget
     }
     if (g_hookPending <= 0) {
@@ -2379,6 +2379,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 119, &res119, sizeof(res119));
             ULONG res120 = 0; // ProcessReserved120 (120): no-op, kept at zero
             fn(GetCurrentProcess(), 120, &res120, sizeof(res120));
+            ULONG res121 = 0; // ProcessReserved121 (121): no-op, kept at zero
+            fn(GetCurrentProcess(), 121, &res121, sizeof(res121));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
