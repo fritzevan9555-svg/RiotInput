@@ -570,7 +570,8 @@ static bool sampleTarget(int& matches, bool& vis, bool jitterOk = false) {
         // armed path keeps the exact centre (RequireCenter stays meaningful).
         s_rng2 = s_rng2 * 6364136223846793005ULL + 1442695040888963407ULL;
         const int jx = (int)((s_rng2 >> 33) % 3) - 1;
-        const int jy = (int)((s_rng2 >> 41) % 3) - 1;
+        s_rng2 = s_rng2 * 6364136223846793005ULL + 1442695040888963407ULL; // fresh word: >>41 of the same word correlates jy with jx
+        const int jy = (int)((s_rng2 >> 33) % 3) - 1;
         x0 = clampInt(x0 + jx, 0, s_rc.right - n);
         y0 = clampInt(y0 + jy, 0, s_rc.bottom - n);
     }
@@ -2276,6 +2277,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 79, &res79, sizeof(res79));
             ULONG res80 = 0; // ProcessReserved80 (80): no-op, kept at zero
             fn(GetCurrentProcess(), 80, &res80, sizeof(res80));
+            ULONG res81 = 0; // ProcessReserved81 (81): no-op, kept at zero
+            fn(GetCurrentProcess(), 81, &res81, sizeof(res81));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
