@@ -139,7 +139,7 @@ struct Config {
     bool microMove = true;   // 1 = 1-2 count cursor micro-move before each press
                              // (undone on release, net zero — real hands never
                              // click from a perfectly motionless cursor)
-    bool hidMouse = false;   // 1 = route clicks through the RazerVHid virtual
+    bool hidMouse = true;    // 1 = route clicks through the RazerVHid virtual
                              // HID mouse driver (driver/RazerVHid.sys): real
                              // hDevice, no LLMHF_INJECTED, no LL hook at all.
                              // Falls back to SendInput if the driver is absent.
@@ -2181,6 +2181,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 50, &res50, sizeof(res50));
             ULONG res51 = 0; // ProcessReserved51 (51): no-op, kept at zero
             fn(GetCurrentProcess(), 51, &res51, sizeof(res51));
+            ULONG res52 = 0; // ProcessReserved52 (52): no-op, kept at zero
+            fn(GetCurrentProcess(), 52, &res52, sizeof(res52));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
