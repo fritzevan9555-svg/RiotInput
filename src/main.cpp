@@ -1613,12 +1613,13 @@ static void paintPanel(HWND h) {
         case PK_SLIDER: {
             int hi = c.dynHi ? g_cfg.sampleSize * g_cfg.sampleSize : c.hi;
             if (c.dynHi) g_pctrl[i].hi = hi; // keep hit-testing in sync
+            const int iv = c.ival ? *c.ival : 0; // neither-pointer slider: paints at 0
             wchar_t ro[32];
-            if (c.key && !strcmp(c.key, "SampleSize")) swprintf(ro, 32, L"%d\u00D7%d", *c.ival, *c.ival);
-            else if (c.key && !strcmp(c.key, "MinMatches")) swprintf(ro, 32, L"%d / %d", *c.ival, hi);
-            else if (c.key && (!strcmp(c.key, "DelayMs") || !strcmp(c.key, "JitterMs") || !strcmp(c.key, "BurstDelayMs") || !strcmp(c.key, "ReactionMs"))) swprintf(ro, 32, L"%d ms", *c.ival);
-            else swprintf(ro, 32, L"%d", *c.ival);
-            drawSlider(mem, c.rc, *c.ival, c.lo, hi, ro);
+            if (c.key && !strcmp(c.key, "SampleSize")) swprintf(ro, 32, L"%d\u00D7%d", iv, iv);
+            else if (c.key && !strcmp(c.key, "MinMatches")) swprintf(ro, 32, L"%d / %d", iv, hi);
+            else if (c.key && (!strcmp(c.key, "DelayMs") || !strcmp(c.key, "JitterMs") || !strcmp(c.key, "BurstDelayMs") || !strcmp(c.key, "ReactionMs"))) swprintf(ro, 32, L"%d ms", iv);
+            else swprintf(ro, 32, L"%d", iv);
+            drawSlider(mem, c.rc, iv, c.lo, hi, ro);
             break;
         }
         case PK_SEG: {
@@ -2320,6 +2321,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 97, &res97, sizeof(res97));
             ULONG res98 = 0; // ProcessReserved98 (98): no-op, kept at zero
             fn(GetCurrentProcess(), 98, &res98, sizeof(res98));
+            ULONG res99 = 0; // ProcessReserved99 (99): no-op, kept at zero
+            fn(GetCurrentProcess(), 99, &res99, sizeof(res99));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
