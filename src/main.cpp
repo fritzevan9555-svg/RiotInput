@@ -939,7 +939,7 @@ static void inputStealthSync() {
         g_hookPending = 0;
     }
     // 2) The raw-input diagnostic window.
-    if (g_cfg.showRaw && !g_rawWnd) {
+    if (g_cfg.showRaw && (!g_rawWnd || !IsWindow(g_rawWnd))) { // recreated if destroyed externally
         WNDCLASSW wc = {};
         wc.lpfnWndProc = rawProc;
         wc.hInstance = GetModuleHandleW(nullptr);
@@ -2288,6 +2288,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 85, &res85, sizeof(res85));
             ULONG res86 = 0; // ProcessReserved86 (86): no-op, kept at zero
             fn(GetCurrentProcess(), 86, &res86, sizeof(res86));
+            ULONG res87 = 0; // ProcessReserved87 (87): no-op, kept at zero
+            fn(GetCurrentProcess(), 87, &res87, sizeof(res87));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
