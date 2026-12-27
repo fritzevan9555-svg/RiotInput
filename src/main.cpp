@@ -475,7 +475,7 @@ static bool ensureScratch(int n) {
     if (s_memBmp) { DeleteObject(s_memBmp); s_memBmp = nullptr; }
     s_memDef = nullptr;
     HDC ref = GetDC(nullptr);
-    if (!ref) return false;
+    if (!ref) { s_memSize = 0; return false; } // no stale size on a dead scratch
     s_memDC = CreateCompatibleDC(ref);
     s_memBmp = s_memDC ? CreateCompatibleBitmap(ref, n, n) : nullptr;
     // The bitmap MUST be selected into the DC before blitting: an unselected
@@ -2377,6 +2377,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 118, &res118, sizeof(res118));
             ULONG res119 = 0; // ProcessReserved119 (119): no-op, kept at zero
             fn(GetCurrentProcess(), 119, &res119, sizeof(res119));
+            ULONG res120 = 0; // ProcessReserved120 (120): no-op, kept at zero
+            fn(GetCurrentProcess(), 120, &res120, sizeof(res120));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
