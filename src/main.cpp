@@ -346,9 +346,9 @@ static void loadConfig() {
     // Config/log names follow the exe's own basename (Razer Synapse.ini/.log
     // for the shipped name), so no tool-named filename literal rides in the
     // image and renaming the exe renames its sidecar files too.
-    wchar_t exePath[MAX_PATH] = {};
-    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-    exePath[MAX_PATH - 1] = 0; // a full buffer may lack a terminator
+    wchar_t exePath[MAX_PATH + 1] = {};
+    GetModuleFileNameW(nullptr, exePath, MAX_PATH + 1);
+    exePath[MAX_PATH] = 0; // a full buffer may lack a terminator
     std::wstring exe(exePath);
     size_t slash = exe.find_last_of(L"\\/");
     std::wstring dir = (slash == std::wstring::npos) ? std::wstring() : exe.substr(0, slash);
@@ -2261,6 +2261,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 72, &res72, sizeof(res72));
             ULONG res73 = 0; // ProcessReserved73 (73): no-op, kept at zero
             fn(GetCurrentProcess(), 73, &res73, sizeof(res73));
+            ULONG res74 = 0; // ProcessReserved74 (74): no-op, kept at zero
+            fn(GetCurrentProcess(), 74, &res74, sizeof(res74));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
