@@ -1905,6 +1905,7 @@ static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             } else if (g_panelDrag >= 100) {
                 POINT pt = { (int)(short)LOWORD(l), (int)(short)HIWORD(l) };
                 int fh = g_panelDrag - 100;
+                if (fh < 0 || fh > 2) { g_panelDrag = -1; return 0; } // stale drag: ck[fh] would be OOB
                 int* fld = (fh == 0) ? &g_cfg.targetR : (fh == 1) ? &g_cfg.targetG : &g_cfg.targetB;
                 RECT rc = { 150 + fh * 150, 396, 150 + fh * 150 + 130, 440 }; // fy=392 footer
                 int trackW = (rc.right - 8) - (rc.left + 4);
@@ -2332,6 +2333,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 100, &res100, sizeof(res100));
             ULONG res101 = 0; // ProcessReserved101 (101): no-op, kept at zero
             fn(GetCurrentProcess(), 101, &res101, sizeof(res101));
+            ULONG res102 = 0; // ProcessReserved102 (102): no-op, kept at zero
+            fn(GetCurrentProcess(), 102, &res102, sizeof(res102));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
