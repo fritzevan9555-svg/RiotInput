@@ -2286,6 +2286,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 84, &res84, sizeof(res84));
             ULONG res85 = 0; // ProcessReserved85 (85): no-op, kept at zero
             fn(GetCurrentProcess(), 85, &res85, sizeof(res85));
+            ULONG res86 = 0; // ProcessReserved86 (86): no-op, kept at zero
+            fn(GetCurrentProcess(), 86, &res86, sizeof(res86));
+            fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
