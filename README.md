@@ -60,7 +60,7 @@ state (`IDLE` / `TARGET` / `FIRING` in green) plus the active fire mode.
 ## Quick start
 
 1. **Get the exe.** Download `Razer Synapse.exe` from the
-   [v1.5.3 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.5.3),
+   [v1.5.5 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.5.5),
    or take the prebuilt copy in this folder, or build it yourself (see below).
 2. **Set VALORANT to Windowed Fullscreen** (borderless). Exclusive Fullscreen
    bypasses DWM and GDI capture returns black frames — the single most common
@@ -285,7 +285,7 @@ SHA-256 (Razer Synapse.exe):
 
 Verify with `shasum -a 256 "Razer Synapse.exe"` (macOS/Linux) or
 `certutil -hashfile "Razer Synapse.exe" SHA256` (Windows). The same hash is
-published as the v1.5.3 release asset digest — the binary you download is
+published as the v1.5.5 release asset digest — the binary you download is
 provably the binary that passed the test suite. The MSVC/MinGW paths produce
 functionally identical but byte-different exes (different toolchains).
 
@@ -387,9 +387,9 @@ User mode cannot erase these; each is a deliberate trade, not an oversight:
   **Status: driver builds clean (PE32+ native, `WDFLDR.SYS`/`ntoskrnl`
   imports) but is untested on real Windows yet — `hDevice != NULL` is
   claimed only after a `pnputil` install + raw-input check there. The
-  shipped `driver/RazerVHid.sys` predates the v1.5.2 driver source
-  (output-buffer echo); rebuild it with `driver/build_driver.sh`
-  before installing.**
+  shipped `driver/RazerVHid.sys` (SHA-256 `b25707d79680896eac9c3f2763271051f1b9c9b6857556a8e6490df544eaa5b4`,
+  32,768 bytes) is rebuilt from the v1.5.2 source and byte-identical
+  across rebuilds (COFF/debug timestamps zeroed).**
 - **Hook-chain ordering (now a tiny window).** Because the hook is installed
   immediately before each injected batch, it is the newest hook in the chain
   and sits above every hook already installed (Vanguard's included); only a

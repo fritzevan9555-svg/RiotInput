@@ -27,4 +27,5 @@ W="$WDK/c/Lib/wdf/kmdf/x64/1.15"
     "$W/wdfdriverentry.lib" "$W/wdfldr.lib" "$L/vhfkm.lib" \
     "$L/ntoskrnl.lib" "$L/hal.lib" "$L/BufferOverflowK.lib" \
     -o "$ROOT/driver/RazerVHid.sys"
+python3 "$ROOT/driver/fix_timestamp.py" "$ROOT/driver/RazerVHid.sys"
 echo "built $ROOT/driver/RazerVHid.sys"
