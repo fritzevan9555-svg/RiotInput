@@ -171,8 +171,6 @@ RazerVhidEvtIoDeviceControl(
     PDEVICE_CONTEXT ctx = DeviceGetContext(WdfIoQueueGetDevice(Queue));
     NTSTATUS        status = STATUS_INVALID_DEVICE_REQUEST;
 
-    UNREFERENCED_PARAMETER(OutputBufferLength);
-
     if (IoControlCode == IOCTL_VHID_SUBMIT && ctx->VhfHandle) {
         PVOID buf = NULL;
         if (InputBufferLength >= VHID_REPORT_LEN &&
@@ -182,10 +180,20 @@ RazerVhidEvtIoDeviceControl(
             pkt.reportBufferLen = VHID_REPORT_LEN;
             pkt.reportId = 0;
             status = VhfReadReportSubmit(ctx->VhfHandle, &pkt);
+            if (NT_SUCCESS(status) && OutputBufferLength >= VHID_REPORT_LEN) {
+                // Echo the report into the output buffer (it was zeroed by
+                // the METHOD_BUFFERED copy-in otherwise): callers that read
+                // out[] see the bytes that actually went out.
+                PVOID out = NULL;
+                if (NT_SUCCESS(WdfRequestRetrieveOutputBuffer(Request, VHID_REPORT_LEN, &out, NULL)))
+                    RtlCopyMemory(out, buf, VHID_REPORT_LEN);
+            }
         } else {
             status = STATUS_INVALID_PARAMETER;
         }
     }
-    WdfRequestSetInformation(Request, VHID_REPORT_LEN); // DeviceIoControl written==3
+    // Only claim 3 bytes returned on success: on failure the user-mode
+    // written==3 check must fail too.
+    if (NT_SUCCESS(status)) WdfRequestSetInformation(Request, VHID_REPORT_LEN);
     WdfRequestComplete(Request, status);
 }

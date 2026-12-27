@@ -22,12 +22,6 @@ DefaultDestDir=12
 [SourceDisksFiles.amd64]
 RazerVHid.sys=1,,
 
-[SourceDisksNames]
-1=%InstallDisk%
-
-[SourceDisksNames.amd64]
-1=%InstallDisk%,,,"amd64"
-
 [RazerVHid.NTamd64]
 %RootDeviceDesc%=RazerVHid_Device,Root\RazerVHid
 
