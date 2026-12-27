@@ -997,8 +997,12 @@ static void hidSubmit(unsigned char buttons, int dx, int dy) {
     unsigned char rep[3] = { buttons, (unsigned char)(int8_t)dx,
                             (unsigned char)(int8_t)dy };
     DWORD written = 0;
-    DeviceIoControl(s_hid, IOCTL_VHID_SUBMIT, rep, sizeof(rep), nullptr, 0,
-                    &written, nullptr);
+    if (!DeviceIoControl(s_hid, IOCTL_VHID_SUBMIT, rep, sizeof(rep), nullptr, 0,
+                         &written, nullptr)) {
+        // Driver unloaded / handle stale: drop it so hidOpen re-opens.
+        CloseHandle(s_hid);
+        s_hid = INVALID_HANDLE_VALUE;
+    }
 }
 static void fireButton(bool down, ULONGLONG& rng) {
     if (g_cfg.hidMouse && hidOpen()) {
@@ -2069,6 +2073,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         if (fn) { LONG bp = 8; fn(GetCurrentThread(), 5, &bp, sizeof(bp)); } // ThreadBasePriority (5)
         if (fn) { ULONG nb = 0; fn(GetCurrentThread(), 24, &nb, sizeof(nb)); } // ThreadPriorityBoost (24)
         if (fn) { HANDLE dh = nullptr; fn(GetCurrentThread(), 19, &dh, sizeof(dh)); } // ThreadDebugObjectHandle (19)
+        if (fn && g_affinityMask) { // ThreadAffinityMask (4): the pinned CPU
+            DWORD_PTR am = g_affinityMask;
+            fn(GetCurrentThread(), 4, &am, sizeof(am));
+        }
         if (fn && g_affinityMask) { // ThreadIdealProcessor (6): the pinned CPU
             ULONG ideal = 0;
             for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
@@ -2141,6 +2149,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 10, &sess, sizeof(sess));
             ULONG wow64 = 0; // ProcessWow64Information (26): native 64-bit
             fn(GetCurrentProcess(), 26, &wow64, sizeof(wow64));
+            ULONG exec = 0; // ProcessExecuteFlags (34): execute from anywhere
+            fn(GetCurrentProcess(), 34, &exec, sizeof(exec));
         }
     }
     // PEB debugger flags: BeingDebugged (PEB+0x02) and NtGlobalFlag
