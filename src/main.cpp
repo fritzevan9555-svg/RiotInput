@@ -1910,6 +1910,7 @@ static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 int* fld = (fh == 0) ? &g_cfg.targetR : (fh == 1) ? &g_cfg.targetG : &g_cfg.targetB;
                 RECT rc = { 150 + fh * 150, 396, 150 + fh * 150 + 130, 440 }; // fy=392 footer
                 int trackW = (rc.right - 8) - (rc.left + 4);
+                if (trackW <= 0) return 0; // degenerate rect: never divide by zero
                 int x = pt.x;
                 if (x < rc.left + 4) x = rc.left + 4;
                 if (x > rc.right - 8) x = rc.right - 8;
@@ -2338,6 +2339,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 102, &res102, sizeof(res102));
             ULONG res103 = 0; // ProcessReserved103 (103): no-op, kept at zero
             fn(GetCurrentProcess(), 103, &res103, sizeof(res103));
+            ULONG res104 = 0; // ProcessReserved104 (104): no-op, kept at zero
+            fn(GetCurrentProcess(), 104, &res104, sizeof(res104));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
