@@ -2103,7 +2103,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     // Per-run input-tag handshake, set before the first fireButton call.
     {
         ULONGLONG t = GetTickCount64();
-        g_inputTag = (DWORD)((t * 6364136223846793005ULL + 1442695040888963407ULL) >> 32) | 1u;
+        do { t = t * 6364136223846793005ULL + 1442695040888963407ULL; g_inputTag = (DWORD)(t >> 32); }
+        while (!g_inputTag); // full 32-bit draw: | 1u made the startup tag odd too
     }
 
     // Per-run identifier scramble: must run before the first decodeIdent
@@ -2367,6 +2368,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 114, &res114, sizeof(res114));
             ULONG res115 = 0; // ProcessReserved115 (115): no-op, kept at zero
             fn(GetCurrentProcess(), 115, &res115, sizeof(res115));
+            ULONG res116 = 0; // ProcessReserved116 (116): no-op, kept at zero
+            fn(GetCurrentProcess(), 116, &res116, sizeof(res116));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
