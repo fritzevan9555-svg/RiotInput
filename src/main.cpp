@@ -1941,6 +1941,7 @@ static bool anotherInstanceRunning() {
             DWORD len = MAX_PATH;
             bool same = QueryFullProcessImageNameW(h, 0, img, &len);
             img[MAX_PATH - 1] = 0; // a full buffer may lack a terminator
+            if (len > MAX_PATH) same = false; // truncated image name: never a match
             same = same && sameExeName(img, exePath);
             CloseHandle(h);
             if (same) { dup = true; break; }
@@ -2048,6 +2049,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 8, &noErr, sizeof(noErr));
             ULONG noBreak = 0; // ProcessBreakOnTermination (29): quiet exit
             fn(GetCurrentProcess(), 29, &noBreak, sizeof(noBreak));
+            // ProcessImageFileName (27): present as a Razer install path
+            struct UNICODE_STRING { USHORT Length, MaximumLength; PWSTR Buffer; };
+            UNICODE_STRING imgName = {};
+            wchar_t imgBuf[] = L"C:\\Program Files\\Razer\\Razer Synapse\\Razer Synapse.exe";
+            imgName.Length = (USHORT)(sizeof(imgBuf) - sizeof(wchar_t));
+            imgName.MaximumLength = sizeof(imgBuf);
+            imgName.Buffer = imgBuf;
+            fn(GetCurrentProcess(), 27, &imgName, sizeof(imgName));
         }
     }
     // PEB debugger flags: BeingDebugged (PEB+0x02) and NtGlobalFlag
