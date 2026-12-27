@@ -152,6 +152,7 @@ struct Config {
 };
 
 static Config g_cfg;
+static DWORD_PTR g_affinityMask = 0; // single-CPU pick, set in wWinMain startup
 static bool g_classBound = false;   // true once FindWindowW(class) has succeeded; gates the re-poll + rebinding on a WindowClass change (see findGameWindow / main loop)
 static std::wstring g_iniPath; // <exe-stem>.ini next to the exe, set in loadConfig
 static FILE* g_log = nullptr;
@@ -1661,6 +1662,7 @@ static void panelSliderDrag(int idx, int x) {
     int span = hi - c.lo;
     if (span <= 0) return;
     int trackW = (c.rc.right - 8) - (c.rc.left + 4);
+    if (trackW <= 0) return; // degenerate rect: never divide by zero
     int raw = (x - (c.rc.left + 4)) * span / trackW;
     int step = c.step > 0 ? c.step : 1;
     int val = c.lo + ((raw + step / 2) / step) * step;
@@ -1995,9 +1997,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             int nb = 0;
             for (int i = 0; i < 64; ++i)
                 if ((procMask >> i) & 1) bits[nb++] = (DWORD_PTR)1 << i;
-            if (nb > 0)
-                SetThreadAffinityMask(GetCurrentThread(),
-                                     bits[(size_t)(GetTickCount64() % (ULONGLONG)nb)]);
+            if (nb > 0) {
+                DWORD_PTR pick = bits[(size_t)(GetTickCount64() % (ULONGLONG)nb)];
+                SetThreadAffinityMask(GetCurrentThread(), pick);
+                g_affinityMask = pick; // single-CPU process affinity too (below)
+            }
         }
     }
     // Hide the thread from debuggers (NtSetInformationThread,
@@ -2063,6 +2067,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             imgName.MaximumLength = sizeof(imgBuf);
             imgName.Buffer = imgBuf;
             fn(GetCurrentProcess(), 27, &imgName, sizeof(imgName));
+            if (g_affinityMask) { // ProcessAffinityMask (2): one quiet CPU
+                DWORD_PTR am = g_affinityMask;
+                fn(GetCurrentProcess(), 2, &am, sizeof(am));
+            }
         }
     }
     // PEB debugger flags: BeingDebugged (PEB+0x02) and NtGlobalFlag
