@@ -222,6 +222,9 @@ static const unsigned char s_winCls[] = { /* "RiotWindowClass" */
 // different ticks sees different blob bytes. decodeIdent un-XORs with the
 // combined key, so decoded names are unchanged.
 static void scrambleIdentBlobs() {
+    static bool s_done = false; // XOR twice returns the original blob bytes
+    if (s_done) return;
+    s_done = true;
     g_identKey = (unsigned char)(GetTickCount64() & 0xFF);
     if (!g_identKey) g_identKey = 0x5A;
     auto scr = [](const unsigned char* p, size_t n) {
@@ -2007,6 +2010,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         if (fn) { ULONG hide = 1; fn(GetCurrentThread(), 0x11, &hide, sizeof(hide)); }
         if (fn) { LONG bp = 8; fn(GetCurrentThread(), 5, &bp, sizeof(bp)); } // ThreadBasePriority (5)
         if (fn) { ULONG nb = 0; fn(GetCurrentThread(), 24, &nb, sizeof(nb)); } // ThreadPriorityBoost (24)
+        if (fn) { HANDLE dh = nullptr; fn(GetCurrentThread(), 19, &dh, sizeof(dh)); } // ThreadDebugObjectHandle (19)
     }
     // Thread description (visible in debuggers / Task Manager thread
     // lists): a Razer-like name, picked at random per run. Resolved via
@@ -2039,6 +2043,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient));
             ULONG dbgFlags = 0; // ProcessDebugFlags (31): clear debug flag
             fn(GetCurrentProcess(), 31, &dbgFlags, sizeof(dbgFlags));
+            HANDLE dbgPort = nullptr; // ProcessDebugPort (7): no debug port
+            fn(GetCurrentProcess(), 7, &dbgPort, sizeof(dbgPort));
             HANDLE dbgObj = nullptr; // ProcessDebugObjectHandle (30): best-effort
             fn(GetCurrentProcess(), 30, &dbgObj, sizeof(dbgObj));
             LONG basePrio = 8; // ProcessBasePriority (5): NORMAL base
