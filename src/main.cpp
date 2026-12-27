@@ -794,7 +794,7 @@ static volatile LONG g_hookPending = 0; // tagged events sent but not yet seen b
 static LRESULT CALLBACK mouseStealthHook(int code, WPARAM w, LPARAM l) {
     if (code == HC_ACTION) {
         MSLLHOOKSTRUCT* mh = (MSLLHOOKSTRUCT*)l;
-        if (g_inputTag && mh->dwExtraInfo == g_inputTag) {
+        if (mh && g_inputTag && mh->dwExtraInfo == g_inputTag) {
             // Strip the injection marks; zero the private tag so the event
             // leaves the chain looking exactly like hardware input.
             mh->flags &= ~(LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED);
@@ -837,7 +837,7 @@ static bool hookSend(INPUT& in) {
 static void hookEnd() {
     if (!g_llHook) return;
     // Low-level hook callbacks are delivered through the installing thread's
-    // message queue. Pump non-destructively (PM_NOREMOVE) until every tagged
+    // message queue. Pump destructively (PM_REMOVE) until every tagged
     // event we sent has passed the hook, then tear the hook down. If the
     // drain somehow times out, leave it installed (marks stay stripped) and
     // try again on the next event rather than dropping a click un-stripped.

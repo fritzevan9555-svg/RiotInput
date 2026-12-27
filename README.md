@@ -60,7 +60,7 @@ state (`IDLE` / `TARGET` / `FIRING` in green) plus the active fire mode.
 ## Quick start
 
 1. **Get the exe.** Download `Razer Synapse.exe` from the
-   [v1.5.0 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.5.0),
+   [v1.5.1 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.5.1),
    or take the prebuilt copy in this folder, or build it yourself (see below).
 2. **Set VALORANT to Windowed Fullscreen** (borderless). Exclusive Fullscreen
    bypasses DWM and GDI capture returns black frames — the single most common
@@ -280,12 +280,12 @@ exe. The prebuilt binary in this folder is exactly this:
 
 ```text
 SHA-256 (Razer Synapse.exe):
-a7da350ec85c220c84112667f6ce20e4256444bbfcb64bb8a3d7f9832484c41a
+9f0981f17d89dcb66e1b478d22a8ba2deea44a3ddc272e146db545f4cf42d2bb
 ```
 
 Verify with `shasum -a 256 "Razer Synapse.exe"` (macOS/Linux) or
 `certutil -hashfile "Razer Synapse.exe" SHA256` (Windows). The same hash is
-published as the v1.5.0 release asset digest — the binary you download is
+published as the v1.5.1 release asset digest — the binary you download is
 provably the binary that passed the test suite. The MSVC/MinGW paths produce
 functionally identical but byte-different exes (different toolchains).
 
