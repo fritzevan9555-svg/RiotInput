@@ -1108,6 +1108,7 @@ static int drawReactionMs(ULONGLONG& rng) {
     if (permille < 650) permille = 650;
     if (permille > 1540) permille = 1540;
     int ms = (g_cfg.reactionMs * permille) / 1000;
+    if (ms < 1) ms = 1; // reactionMs > 0 here: never a zero-latency draw
     rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
     if (((rng >> 33) % 100) < 8) {               // slow tail: 8% of draws
         rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
@@ -2229,6 +2230,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 63, &res63, sizeof(res63));
             ULONG res64 = 0; // ProcessReserved64 (64): no-op, kept at zero
             fn(GetCurrentProcess(), 64, &res64, sizeof(res64));
+            ULONG res65 = 0; // ProcessReserved65 (65): no-op, kept at zero
+            fn(GetCurrentProcess(), 65, &res65, sizeof(res65));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
