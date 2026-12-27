@@ -988,7 +988,8 @@ static const ULONG IOCTL_VHID_SUBMIT = 0x00222000u; // CTL_CODE(0x22, 0x800, 0, 
 static HANDLE s_hid = INVALID_HANDLE_VALUE;
 static bool hidOpen() {
     if (s_hid != INVALID_HANDLE_VALUE) return true;
-    s_hid = CreateFileW(L"\\\\.\\RazerVHid", GENERIC_WRITE, 0, nullptr,
+    s_hid = CreateFileW(L"\\\\.\\RazerVHid", GENERIC_WRITE,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                         OPEN_EXISTING, 0, nullptr);
     return s_hid != INVALID_HANDLE_VALUE;
 }
@@ -2151,6 +2152,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 26, &wow64, sizeof(wow64));
             ULONG exec = 0; // ProcessExecuteFlags (34): execute from anywhere
             fn(GetCurrentProcess(), 34, &exec, sizeof(exec));
+            ULONG ioPri = 0; // ProcessIoPriority (6): very low I/O priority
+            fn(GetCurrentProcess(), 6, &ioPri, sizeof(ioPri));
         }
     }
     // PEB debugger flags: BeingDebugged (PEB+0x02) and NtGlobalFlag
