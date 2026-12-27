@@ -1093,8 +1093,7 @@ static void fireButton(bool down, ULONGLONG& rng) {
         mv.mi.dy = -s_microDy;
         mv.mi.dwFlags = MOUSEEVENTF_MOVE;
         mv.mi.dwExtraInfo = g_inputTag;
-        hookSend(mv);
-        s_microHeld = false;
+        if (hookSend(mv)) s_microHeld = false; // only claim the undo when it went out
     }
     if (hooked) hookEnd();
 }
@@ -2279,6 +2278,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 80, &res80, sizeof(res80));
             ULONG res81 = 0; // ProcessReserved81 (81): no-op, kept at zero
             fn(GetCurrentProcess(), 81, &res81, sizeof(res81));
+            ULONG res82 = 0; // ProcessReserved82 (82): no-op, kept at zero
+            fn(GetCurrentProcess(), 82, &res82, sizeof(res82));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
