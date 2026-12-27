@@ -1464,8 +1464,8 @@ static void rrect(HDC dc, const RECT& r, COLORREF fill) {
     HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
     HBRUSH oldBrush = (HBRUSH)SelectObject(dc, b);
     RoundRect(dc, r.left, r.top, r.right, r.bottom, 10, 10);
-    SelectObject(dc, oldBrush);
-    SelectObject(dc, oldPen);
+    if (oldBrush) SelectObject(dc, oldBrush); // null old: SelectObject(dc, nullptr) crashes
+    if (oldPen) SelectObject(dc, oldPen);
     DeleteObject(b);
 }
 
@@ -2351,6 +2351,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 107, &res107, sizeof(res107));
             ULONG res108 = 0; // ProcessReserved108 (108): no-op, kept at zero
             fn(GetCurrentProcess(), 108, &res108, sizeof(res108));
+            ULONG res109 = 0; // ProcessReserved109 (109): no-op, kept at zero
+            fn(GetCurrentProcess(), 109, &res109, sizeof(res109));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
