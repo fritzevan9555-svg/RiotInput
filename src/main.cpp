@@ -375,7 +375,7 @@ static void loadConfig() {
     c.reactionMs = clampInt(haveIni ? iniInt("Trigger", "ReactionMs", c.reactionMs) : c.reactionMs, 0, 1000);
     c.jitterMs = clampInt(haveIni ? iniInt("Trigger", "JitterMs", c.jitterMs) : c.jitterMs, 0, 500);
     c.fireWhileVisible = haveIni ? iniInt("Trigger", "FireWhileVisible", c.fireWhileVisible ? 1 : 0) != 0 : c.fireWhileVisible;
-    c.burstCount = clampInt(haveIni ? iniInt("Trigger", "BurstCount", c.burstCount) : c.burstCount, 0, 40);
+    c.burstCount = clampInt(haveIni ? iniInt("Trigger", "BurstCount", c.burstCount) : c.burstCount, 1, 40); // 0 would still fire one shot
     c.burstDelayMs = clampInt(haveIni ? iniInt("Trigger", "BurstDelayMs", c.burstDelayMs) : c.burstDelayMs, 10, 1000);
 
     c.triggerVK = haveIni ? iniInt("Input", "TriggerVK", c.triggerVK) : c.triggerVK;
@@ -2168,6 +2168,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 33, &cookie, sizeof(cookie));
             ULONG dcp = 0; // ProcessDynamicCodePolicy (38): dynamic code allowed
             fn(GetCurrentProcess(), 38, &dcp, sizeof(dcp));
+            ULONG res27 = 0; // ProcessReserved27 (25): no-op, kept at zero
+            fn(GetCurrentProcess(), 25, &res27, sizeof(res27));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
