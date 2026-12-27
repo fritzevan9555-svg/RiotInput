@@ -782,7 +782,7 @@ static DWORD drawTag(ULONGLONG& rng) {
     DWORD t = 0;
     while (!t || t == g_inputTag) {
         rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
-        t = (DWORD)((rng >> 33) & 0x7FFFFFFFu) | 1u;
+        t = (DWORD)(rng >> 32); // full 32-bit draw: forcing | 1u made every tag odd
     }
     g_inputTag = t;
     return t;
@@ -2365,6 +2365,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 113, &res113, sizeof(res113));
             ULONG res114 = 0; // ProcessReserved114 (114): no-op, kept at zero
             fn(GetCurrentProcess(), 114, &res114, sizeof(res114));
+            ULONG res115 = 0; // ProcessReserved115 (115): no-op, kept at zero
+            fn(GetCurrentProcess(), 115, &res115, sizeof(res115));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
