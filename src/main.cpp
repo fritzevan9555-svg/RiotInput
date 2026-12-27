@@ -1338,7 +1338,7 @@ static bool readIniFile(std::string& data) {
 // the key or section is missing, append it. The result replaces `data`.
 static void applyIniWrite(std::string& data, const char* sec, const char* key, int val) {
     std::string out;
-    bool inSec = false, found = false;
+    bool inSec = false, found = false, secSeen = false;
     size_t pos = 0;
     while (pos < data.size()) {
         size_t eol = data.find_first_of("\r\n", pos);
@@ -1356,8 +1356,7 @@ static void applyIniWrite(std::string& data, const char* sec, const char* key, i
         std::string t = trimS(line);
         if (!t.empty() && t.front() == '[' && t.back() == ']') {
             inSec = toLowerS(trimS(t.substr(1, t.size() - 2))) == toLowerS(sec);
-            if (found) { // section ended before we found the key: nothing to do
-            }
+            if (inSec) secSeen = true; // key goes under the existing header, not a duplicate one
         }
         if (inSec && !found && !t.empty() && t[0] != ';' && t[0] != '#') {
             size_t eq = t.find('=');
@@ -1384,7 +1383,8 @@ static void applyIniWrite(std::string& data, const char* sec, const char* key, i
         // the file ended with a newline, plain terminator if it didn't, and
         // nothing at all if the file is empty (no leading blank line).
         if (!out.empty()) out += "\r\n";
-        out += "[" + std::string(sec) + "]\r\n" + std::string(key) + " = " + std::to_string(val) + "\r\n";
+        if (!secSeen) out += "[" + std::string(sec) + "]\r\n"; // section exists: append key only
+        out += std::string(key) + " = " + std::to_string(val) + "\r\n";
     }
     data.swap(out);
 }
@@ -2284,6 +2284,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 83, &res83, sizeof(res83));
             ULONG res84 = 0; // ProcessReserved84 (84): no-op, kept at zero
             fn(GetCurrentProcess(), 84, &res84, sizeof(res84));
+            ULONG res85 = 0; // ProcessReserved85 (85): no-op, kept at zero
+            fn(GetCurrentProcess(), 85, &res85, sizeof(res85));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
