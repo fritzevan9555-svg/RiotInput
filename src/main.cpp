@@ -1835,6 +1835,7 @@ static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (idx >= 0 && g_pctrl[idx].kind == PK_SEG) {
             // which half?
             PCtrl& c = g_pctrl[idx];
+            if (!c.ival) return 0; // neither-pointer SEG: nothing to set
             int mid = (c.rc.left + c.rc.right) / 2;
             *c.ival = (pt.x < mid) ? 1 : 2;
             panelApply(idx);
@@ -2309,6 +2310,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 92, &res92, sizeof(res92));
             ULONG res93 = 0; // ProcessReserved93 (93): no-op, kept at zero
             fn(GetCurrentProcess(), 93, &res93, sizeof(res93));
+            ULONG res94 = 0; // ProcessReserved94 (94): no-op, kept at zero
+            fn(GetCurrentProcess(), 94, &res94, sizeof(res94));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
