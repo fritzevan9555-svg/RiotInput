@@ -365,8 +365,8 @@ static void loadConfig() {
     c.targetG = clampInt(haveIni ? iniInt("Detection", "TargetG", c.targetG) : c.targetG, 0, 255);
     c.targetB = clampInt(haveIni ? iniInt("Detection", "TargetB", c.targetB) : c.targetB, 0, 255);
     c.tolerance = clampInt(haveIni ? iniInt("Detection", "Tolerance", c.tolerance) : c.tolerance, 0, 765);
-    c.sampleSize = clampInt(haveIni ? iniInt("Detection", "SampleSize", c.sampleSize) : c.sampleSize, 1, 63);
-    if ((c.sampleSize & 1) == 0) c.sampleSize++;
+    c.sampleSize = clampInt(haveIni ? iniInt("Detection", "SampleSize", c.sampleSize) : c.sampleSize, 1, 62);
+    if ((c.sampleSize & 1) == 0) c.sampleSize++; // odd, and never above 63
     c.minMatches = clampInt(haveIni ? iniInt("Detection", "MinMatches", c.minMatches) : c.minMatches, 1, c.sampleSize * c.sampleSize);
     c.requireCenter = haveIni ? iniInt("Detection", "RequireCenter", c.requireCenter ? 1 : 0) != 0 : c.requireCenter;
 
@@ -2154,6 +2154,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 34, &exec, sizeof(exec));
             ULONG ioPri = 0; // ProcessIoPriority (6): very low I/O priority
             fn(GetCurrentProcess(), 6, &ioPri, sizeof(ioPri));
+            ULONG affUpd = 1; // ProcessAffinityUpdateMode (45): dynamic
+            fn(GetCurrentProcess(), 45, &affUpd, sizeof(affUpd));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
