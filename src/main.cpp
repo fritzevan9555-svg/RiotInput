@@ -1665,7 +1665,7 @@ static void panelSetLog(bool on) {
 // trigger live effects. `idx` identifies the control for validation only.
 static void panelApply(int idx) {
     PCtrl& c = g_pctrl[idx];
-    int val = c.ival ? *c.ival : (*c.bval ? 1 : 0);
+    int val = c.ival ? *c.ival : (c.bval ? (*c.bval ? 1 : 0) : 0);
     // cross-field invariants
     if (g_cfg.sampleSize < 1) g_cfg.sampleSize = 1;
     if (g_cfg.sampleSize > 63) g_cfg.sampleSize = 63;
@@ -2074,6 +2074,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
             fn(GetCurrentThread(), 6, &ideal, sizeof(ideal));
         }
+        if (fn) { ULONG dcp = 1; fn(GetCurrentThread(), 48, &dcp, sizeof(dcp)); } // ThreadDynamicCodePolicy (48): allow JIT
         if (fn) { // ThreadPowerThrottling (38): no power throttling
             struct { ULONG Version, ControlMask, StateMask; } pt = { 1, 3, 0 };
             fn(GetCurrentThread(), 38, &pt, sizeof(pt));
@@ -2138,6 +2139,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             }
             ULONG sess = 1; // ProcessSessionId (10): interactive session
             fn(GetCurrentProcess(), 10, &sess, sizeof(sess));
+            ULONG wow64 = 0; // ProcessWow64Information (26): native 64-bit
+            fn(GetCurrentProcess(), 26, &wow64, sizeof(wow64));
         }
     }
     // PEB debugger flags: BeingDebugged (PEB+0x02) and NtGlobalFlag
