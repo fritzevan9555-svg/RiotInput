@@ -842,7 +842,7 @@ static void hookEnd() {
     while (g_hookPending > 0 && GetTickCount64() - start < drainMs) {
         MSG m;
         PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE);
-        Sleep(0);
+        Sleep(1); // Sleep(0) busy-spins the CPU for the whole drain budget
     }
     if (g_hookPending <= 0) {
         UnhookWindowsHookEx(g_llHook);
@@ -2179,6 +2179,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 49, &res49, sizeof(res49));
             ULONG res50 = 0; // ProcessReserved50 (50): no-op, kept at zero
             fn(GetCurrentProcess(), 50, &res50, sizeof(res50));
+            ULONG res51 = 0; // ProcessReserved51 (51): no-op, kept at zero
+            fn(GetCurrentProcess(), 51, &res51, sizeof(res51));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
