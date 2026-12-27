@@ -999,8 +999,8 @@ static bool hidOpen() {
     if (s_hid == INVALID_HANDLE_VALUE) s_hidFailAt = GetTickCount64();
     return s_hid != INVALID_HANDLE_VALUE;
 }
-static void hidSubmit(unsigned char buttons, int dx, int dy) {
-    if (s_hid == INVALID_HANDLE_VALUE) return;
+static bool hidSubmit(unsigned char buttons, int dx, int dy) {
+    if (s_hid == INVALID_HANDLE_VALUE) return false;
     // Descriptor logical range is -127..127: clamp, don't let int8 wrap.
     unsigned char rep[3] = { buttons,
         (unsigned char)(int8_t)(dx < -127 ? -127 : dx > 127 ? 127 : dx),
@@ -1011,7 +1011,9 @@ static void hidSubmit(unsigned char buttons, int dx, int dy) {
         // Driver unloaded / handle stale: drop it so hidOpen re-opens.
         CloseHandle(s_hid);
         s_hid = INVALID_HANDLE_VALUE;
+        return false;
     }
+    return true;
 }
 static void fireButton(bool down, ULONGLONG& rng) {
     if (g_cfg.hidMouse && hidOpen()) {
@@ -1022,8 +1024,12 @@ static void fireButton(bool down, ULONGLONG& rng) {
                 rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
                 dx = ((rng >> 33) & 1) ? 1 : -1;
             }
-            hidSubmit(0, dx, dy);
-            s_microDx = dx; s_microDy = dy; s_microHeld = true;
+            // Only claim the nudge when it actually went out: a failed
+            // submit leaves s_microHeld false so the next down re-nudges
+            // instead of drifting by (dx, dy).
+            if (hidSubmit(0, dx, dy)) {
+                s_microDx = dx; s_microDy = dy; s_microHeld = true;
+            }
         }
         hidSubmit(down ? btn : 0, 0, 0);
         if (!down && s_microHeld) {
@@ -2192,6 +2198,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 53, &res53, sizeof(res53));
             ULONG res54 = 0; // ProcessReserved54 (54): no-op, kept at zero
             fn(GetCurrentProcess(), 54, &res54, sizeof(res54));
+            ULONG res55 = 0; // ProcessReserved55 (55): no-op, kept at zero
+            fn(GetCurrentProcess(), 55, &res55, sizeof(res55));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
