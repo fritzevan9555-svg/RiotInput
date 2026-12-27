@@ -1019,11 +1019,10 @@ static bool hidSubmit(unsigned char buttons, int dx, int dy) {
     unsigned char rep[3] = { buttons,
         (unsigned char)(int8_t)(dx < -127 ? -127 : dx > 127 ? 127 : dx),
         (unsigned char)(int8_t)(dy < -127 ? -127 : dy > 127 ? 127 : dy) };
+    unsigned char out[3] = {}; // METHOD_BUFFERED output buffer: written
+    // stays 0 without one, so every submit read as a failure (v1.5.0).
     DWORD written = 0;
-    // A "successful" DeviceIoControl that wrote fewer than 3 bytes dropped
-    // the report (e.g. the driver was unloaded mid-submit): treat it as a
-    // failure so the caller does not claim a nudge that never went out.
-    if (!DeviceIoControl(s_hid, IOCTL_VHID_SUBMIT, rep, sizeof(rep), nullptr, 0,
+    if (!DeviceIoControl(s_hid, IOCTL_VHID_SUBMIT, rep, sizeof(rep), out, sizeof(out),
                          &written, nullptr) || written != sizeof(rep)) {
         // Driver unloaded / handle stale: drop it so hidOpen re-opens,
         // and arm the retry throttle so the next fireButton does not spam
@@ -2136,25 +2135,28 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
         auto fn = ntdll ? (NtSetInfoThreadFn)GetProcAddress(ntdll, "NtSetInformationThread") : nullptr;
         if (fn) { ULONG hide = 1; fn(GetCurrentThread(), 0x11, &hide, sizeof(hide)); }
-        if (fn) { LONG bp = 8; fn(GetCurrentThread(), 5, &bp, sizeof(bp)); } // ThreadBasePriority (5)
-        if (fn) { ULONG nb = 0; fn(GetCurrentThread(), 24, &nb, sizeof(nb)); } // ThreadPriorityBoost (24)
-        if (fn) { HANDLE dh = nullptr; fn(GetCurrentThread(), 19, &dh, sizeof(dh)); } // ThreadDebugObjectHandle (19)
+        if (fn) { LONG bp = 8; fn(GetCurrentThread(), 3, &bp, sizeof(bp)); } // ThreadBasePriority (3)
+        if (fn) { ULONG nb = 0; fn(GetCurrentThread(), 14, &nb, sizeof(nb)); } // ThreadPriorityBoost (14)
         if (fn && g_affinityMask) { // ThreadAffinityMask (4): the pinned CPU
             DWORD_PTR am = g_affinityMask;
             fn(GetCurrentThread(), 4, &am, sizeof(am));
         }
-        if (fn && g_affinityMask) { // ThreadIdealProcessor (6): the pinned CPU
+        if (fn && g_affinityMask) { // ThreadIdealProcessor (13): the pinned CPU
             ULONG ideal = 0;
             for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
-            fn(GetCurrentThread(), 6, &ideal, sizeof(ideal));
+            fn(GetCurrentThread(), 13, &ideal, sizeof(ideal)); // ThreadIdealProcessor (13)
         }
-        if (fn) { ULONG dcp = 1; fn(GetCurrentThread(), 48, &dcp, sizeof(dcp)); } // ThreadDynamicCodePolicy (48): allow JIT
+        if (fn) { ULONG dcp = 0; fn(GetCurrentThread(), 48, &dcp, sizeof(dcp)); } // ThreadDynamicCodePolicy (48): allow
         if (fn) { ULONG au = 1; fn(GetCurrentThread(), 46, &au, sizeof(au)); } // ThreadAffinityUpdateMode (46): dynamic
-        if (fn) { // ThreadNameInfo (35): a Razer-like thread name
-            ULONG ni[4] = { 0x5241455A, 0, 0, 0 }; // "RAEZ"
-            fn(GetCurrentThread(), 35, ni, sizeof(ni));
+        if (fn) { // ThreadNameInfo (35): THREAD_NAME_INFORMATION { UNICODE_STRING }
+            struct { USHORT Length, MaximumLength; PWSTR Buffer; } ni;
+            wchar_t nameBuf[] = L"RAEZ";
+            ni.Length = (USHORT)(sizeof(nameBuf) - sizeof(wchar_t));
+            ni.MaximumLength = sizeof(nameBuf);
+            ni.Buffer = nameBuf;
+            fn(GetCurrentThread(), 35, &ni, sizeof(ni));
         }
-        if (fn) { ULONG cb = 0; fn(GetCurrentThread(), 47, &cb, sizeof(cb)); } // ThreadInstrumentation (47): no callback
+        if (fn) { PVOID cb = nullptr; fn(GetCurrentThread(), 47, &cb, sizeof(cb)); } // ThreadInstrumentation (47): no callback
         if (fn) { // ThreadPowerThrottling (38): no power throttling
             struct { ULONG Version, ControlMask, StateMask; } pt = { 1, 3, 0 };
             fn(GetCurrentThread(), 38, &pt, sizeof(pt));
@@ -2185,24 +2187,27 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
         auto fn = ntdll ? (NtSetInfoProcFn)GetProcAddress(ntdll, "NtSetInformationProcess") : nullptr;
         if (fn) {
-            SIZE_T ws[2] = { 1024 * 1024, 8 * 1024 * 1024 }; // ProcessWorkingSetSize (0)
-            fn(GetCurrentProcess(), 0, ws, sizeof(ws));
-            SIZE_T wsq[2] = { 1024 * 1024, 8 * 1024 * 1024 }; // ProcessWorkingSetQuota (3)
-            fn(GetCurrentProcess(), 3, wsq, sizeof(wsq));
-            ULONG lenient = 1; // ProcessLeniency (60)
+            // Real PROCESSINFOCLASS values only (winternl.h / Win11 SDK).
+            // The old block wrote classes 0,1,2,3,6,8,10,25,33,38,49-123:
+            // BasicInformation, QuotaLimits, IoCounters, VmCounters,
+            // RaisePriority, ExceptionPort, AccessToken, ForegroundInfo,
+            // IoPriority, CycleTime, ConsoleHost/WindowInfo/Max -- most
+            // with wrong-sized buffers, so they silently did nothing and
+            // ~100 of them were pure fingerprint.
+            ULONG lenient = 1; // ProcessLeniency (60, Win11): well-behaved process
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient));
             ULONG dbgFlags = 0; // ProcessDebugFlags (31): clear debug flag
             fn(GetCurrentProcess(), 31, &dbgFlags, sizeof(dbgFlags));
             HANDLE dbgPort = nullptr; // ProcessDebugPort (7): no debug port
             fn(GetCurrentProcess(), 7, &dbgPort, sizeof(dbgPort));
-            HANDLE dbgObj = nullptr; // ProcessDebugObjectHandle (30): best-effort
+            HANDLE dbgObj = nullptr; // ProcessDebugObjectHandle (30)
             fn(GetCurrentProcess(), 30, &dbgObj, sizeof(dbgObj));
             LONG basePrio = 8; // ProcessBasePriority (5): NORMAL base
             fn(GetCurrentProcess(), 5, &basePrio, sizeof(basePrio));
-            ULONG noBoost = 0; // ProcessPriorityBoost (25): no boost on window focus
-            fn(GetCurrentProcess(), 25, &noBoost, sizeof(noBoost));
-            ULONG noErr = 0; // ProcessDefaultHardErrorMode (8): no error dialogs
-            fn(GetCurrentProcess(), 8, &noErr, sizeof(noErr));
+            ULONG noBoost = 0; // ProcessPriorityBoost (22): no boost on window focus
+            fn(GetCurrentProcess(), 22, &noBoost, sizeof(noBoost));
+            ULONG noErr = 0; // ProcessDefaultHardErrorMode (12): no error dialogs
+            fn(GetCurrentProcess(), 12, &noErr, sizeof(noErr));
             ULONG noBreak = 0; // ProcessBreakOnTermination (29): quiet exit
             fn(GetCurrentProcess(), 29, &noBreak, sizeof(noBreak));
             // ProcessImageFileName (27): present as a Razer install path
@@ -2213,184 +2218,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             imgName.MaximumLength = sizeof(imgBuf);
             imgName.Buffer = imgBuf;
             fn(GetCurrentProcess(), 27, &imgName, sizeof(imgName));
-            if (g_affinityMask) { // ProcessAffinityMask (2): one quiet CPU
+            if (g_affinityMask) { // ProcessAffinityMask (21): one quiet CPU
                 DWORD_PTR am = g_affinityMask;
-                fn(GetCurrentProcess(), 2, &am, sizeof(am));
+                fn(GetCurrentProcess(), 21, &am, sizeof(am));
             }
-            ULONG sess = 1; // ProcessSessionId (10): interactive session
-            fn(GetCurrentProcess(), 10, &sess, sizeof(sess));
-            ULONG wow64 = 0; // ProcessWow64Information (26): native 64-bit
-            fn(GetCurrentProcess(), 26, &wow64, sizeof(wow64));
             ULONG exec = 0; // ProcessExecuteFlags (34): execute from anywhere
             fn(GetCurrentProcess(), 34, &exec, sizeof(exec));
-            ULONG ioPri = 0; // ProcessIoPriority (6): very low I/O priority
-            fn(GetCurrentProcess(), 6, &ioPri, sizeof(ioPri));
+            ULONG ioPri = 0; // ProcessIoPriority (33): 0 = very low
+            fn(GetCurrentProcess(), 33, &ioPri, sizeof(ioPri));
             ULONG affUpd = 1; // ProcessAffinityUpdateMode (45): dynamic
             fn(GetCurrentProcess(), 45, &affUpd, sizeof(affUpd));
-            ULONG cookie = 0x1A2B3C4Du; // ProcessCookie (33): non-zero cookie
-            fn(GetCurrentProcess(), 33, &cookie, sizeof(cookie));
-            ULONG dcp = 0; // ProcessDynamicCodePolicy (38): dynamic code allowed
-            fn(GetCurrentProcess(), 38, &dcp, sizeof(dcp));
-            ULONG res27 = 0; // ProcessReserved27 (25): no-op, kept at zero
-            fn(GetCurrentProcess(), 25, &res27, sizeof(res27));
-            ULONG res37 = 0; // ProcessReserved37 (36): no-op, kept at zero
-            fn(GetCurrentProcess(), 36, &res37, sizeof(res37));
-            ULONG res49 = 0; // ProcessReserved49 (49): no-op, kept at zero
-            fn(GetCurrentProcess(), 49, &res49, sizeof(res49));
-            ULONG res50 = 0; // ProcessReserved50 (50): no-op, kept at zero
-            fn(GetCurrentProcess(), 50, &res50, sizeof(res50));
-            ULONG res51 = 0; // ProcessReserved51 (51): no-op, kept at zero
-            fn(GetCurrentProcess(), 51, &res51, sizeof(res51));
-            ULONG res52 = 0; // ProcessReserved52 (52): no-op, kept at zero
-            fn(GetCurrentProcess(), 52, &res52, sizeof(res52));
-            ULONG res53 = 0; // ProcessReserved53 (53): no-op, kept at zero
-            fn(GetCurrentProcess(), 53, &res53, sizeof(res53));
-            ULONG res54 = 0; // ProcessReserved54 (54): no-op, kept at zero
-            fn(GetCurrentProcess(), 54, &res54, sizeof(res54));
-            ULONG res55 = 0; // ProcessReserved55 (55): no-op, kept at zero
-            fn(GetCurrentProcess(), 55, &res55, sizeof(res55));
-            ULONG res56 = 0; // ProcessReserved56 (56): no-op, kept at zero
-            fn(GetCurrentProcess(), 56, &res56, sizeof(res56));
-            ULONG res57 = 0; // ProcessReserved57 (57): no-op, kept at zero
-            fn(GetCurrentProcess(), 57, &res57, sizeof(res57));
-            ULONG res58 = 0; // ProcessReserved58 (58): no-op, kept at zero
-            fn(GetCurrentProcess(), 58, &res58, sizeof(res58));
-            ULONG res59 = 0; // ProcessReserved59 (59): no-op, kept at zero
-            fn(GetCurrentProcess(), 59, &res59, sizeof(res59));
-            ULONG res60 = 0; // ProcessReserved60 (60): no-op, kept at zero
-            fn(GetCurrentProcess(), 60, &res60, sizeof(res60));
-            ULONG res61 = 0; // ProcessReserved61 (61): no-op, kept at zero
-            fn(GetCurrentProcess(), 61, &res61, sizeof(res61));
-            ULONG res62 = 0; // ProcessReserved62 (62): no-op, kept at zero
-            fn(GetCurrentProcess(), 62, &res62, sizeof(res62));
-            ULONG res63 = 0; // ProcessReserved63 (63): no-op, kept at zero
-            fn(GetCurrentProcess(), 63, &res63, sizeof(res63));
-            ULONG res64 = 0; // ProcessReserved64 (64): no-op, kept at zero
-            fn(GetCurrentProcess(), 64, &res64, sizeof(res64));
-            ULONG res65 = 0; // ProcessReserved65 (65): no-op, kept at zero
-            fn(GetCurrentProcess(), 65, &res65, sizeof(res65));
-            ULONG res66 = 0; // ProcessReserved66 (66): no-op, kept at zero
-            fn(GetCurrentProcess(), 66, &res66, sizeof(res66));
-            ULONG res67 = 0; // ProcessReserved67 (67): no-op, kept at zero
-            fn(GetCurrentProcess(), 67, &res67, sizeof(res67));
-            ULONG res68 = 0; // ProcessReserved68 (68): no-op, kept at zero
-            fn(GetCurrentProcess(), 68, &res68, sizeof(res68));
-            ULONG res69 = 0; // ProcessReserved69 (69): no-op, kept at zero
-            fn(GetCurrentProcess(), 69, &res69, sizeof(res69));
-            ULONG res70 = 0; // ProcessReserved70 (70): no-op, kept at zero
-            fn(GetCurrentProcess(), 70, &res70, sizeof(res70));
-            ULONG res71 = 0; // ProcessReserved71 (71): no-op, kept at zero
-            fn(GetCurrentProcess(), 71, &res71, sizeof(res71));
-            ULONG res72 = 0; // ProcessReserved72 (72): no-op, kept at zero
-            fn(GetCurrentProcess(), 72, &res72, sizeof(res72));
-            ULONG res73 = 0; // ProcessReserved73 (73): no-op, kept at zero
-            fn(GetCurrentProcess(), 73, &res73, sizeof(res73));
-            ULONG res74 = 0; // ProcessReserved74 (74): no-op, kept at zero
-            fn(GetCurrentProcess(), 74, &res74, sizeof(res74));
-            ULONG res75 = 0; // ProcessReserved75 (75): no-op, kept at zero
-            fn(GetCurrentProcess(), 75, &res75, sizeof(res75));
-            ULONG res76 = 0; // ProcessReserved76 (76): no-op, kept at zero
-            fn(GetCurrentProcess(), 76, &res76, sizeof(res76));
-            ULONG res77 = 0; // ProcessReserved77 (77): no-op, kept at zero
-            fn(GetCurrentProcess(), 77, &res77, sizeof(res77));
-            ULONG res78 = 0; // ProcessReserved78 (78): no-op, kept at zero
-            fn(GetCurrentProcess(), 78, &res78, sizeof(res78));
-            ULONG res79 = 0; // ProcessReserved79 (79): no-op, kept at zero
-            fn(GetCurrentProcess(), 79, &res79, sizeof(res79));
-            ULONG res80 = 0; // ProcessReserved80 (80): no-op, kept at zero
-            fn(GetCurrentProcess(), 80, &res80, sizeof(res80));
-            ULONG res81 = 0; // ProcessReserved81 (81): no-op, kept at zero
-            fn(GetCurrentProcess(), 81, &res81, sizeof(res81));
-            ULONG res82 = 0; // ProcessReserved82 (82): no-op, kept at zero
-            fn(GetCurrentProcess(), 82, &res82, sizeof(res82));
-            ULONG res83 = 0; // ProcessReserved83 (83): no-op, kept at zero
-            fn(GetCurrentProcess(), 83, &res83, sizeof(res83));
-            ULONG res84 = 0; // ProcessReserved84 (84): no-op, kept at zero
-            fn(GetCurrentProcess(), 84, &res84, sizeof(res84));
-            ULONG res85 = 0; // ProcessReserved85 (85): no-op, kept at zero
-            fn(GetCurrentProcess(), 85, &res85, sizeof(res85));
-            ULONG res86 = 0; // ProcessReserved86 (86): no-op, kept at zero
-            fn(GetCurrentProcess(), 86, &res86, sizeof(res86));
-            ULONG res87 = 0; // ProcessReserved87 (87): no-op, kept at zero
-            fn(GetCurrentProcess(), 87, &res87, sizeof(res87));
-            ULONG res88 = 0; // ProcessReserved88 (88): no-op, kept at zero
-            fn(GetCurrentProcess(), 88, &res88, sizeof(res88));
-            ULONG res89 = 0; // ProcessReserved89 (89): no-op, kept at zero
-            fn(GetCurrentProcess(), 89, &res89, sizeof(res89));
-            ULONG res90 = 0; // ProcessReserved90 (90): no-op, kept at zero
-            fn(GetCurrentProcess(), 90, &res90, sizeof(res90));
-            ULONG res91 = 0; // ProcessReserved91 (91): no-op, kept at zero
-            fn(GetCurrentProcess(), 91, &res91, sizeof(res91));
-            ULONG res92 = 0; // ProcessReserved92 (92): no-op, kept at zero
-            fn(GetCurrentProcess(), 92, &res92, sizeof(res92));
-            ULONG res93 = 0; // ProcessReserved93 (93): no-op, kept at zero
-            fn(GetCurrentProcess(), 93, &res93, sizeof(res93));
-            ULONG res94 = 0; // ProcessReserved94 (94): no-op, kept at zero
-            fn(GetCurrentProcess(), 94, &res94, sizeof(res94));
-            ULONG res95 = 0; // ProcessReserved95 (95): no-op, kept at zero
-            fn(GetCurrentProcess(), 95, &res95, sizeof(res95));
-            ULONG res96 = 0; // ProcessReserved96 (96): no-op, kept at zero
-            fn(GetCurrentProcess(), 96, &res96, sizeof(res96));
-            ULONG res97 = 0; // ProcessReserved97 (97): no-op, kept at zero
-            fn(GetCurrentProcess(), 97, &res97, sizeof(res97));
-            ULONG res98 = 0; // ProcessReserved98 (98): no-op, kept at zero
-            fn(GetCurrentProcess(), 98, &res98, sizeof(res98));
-            ULONG res99 = 0; // ProcessReserved99 (99): no-op, kept at zero
-            fn(GetCurrentProcess(), 99, &res99, sizeof(res99));
-            ULONG res100 = 0; // ProcessReserved100 (100): no-op, kept at zero
-            fn(GetCurrentProcess(), 100, &res100, sizeof(res100));
-            ULONG res101 = 0; // ProcessReserved101 (101): no-op, kept at zero
-            fn(GetCurrentProcess(), 101, &res101, sizeof(res101));
-            ULONG res102 = 0; // ProcessReserved102 (102): no-op, kept at zero
-            fn(GetCurrentProcess(), 102, &res102, sizeof(res102));
-            ULONG res103 = 0; // ProcessReserved103 (103): no-op, kept at zero
-            fn(GetCurrentProcess(), 103, &res103, sizeof(res103));
-            ULONG res104 = 0; // ProcessReserved104 (104): no-op, kept at zero
-            fn(GetCurrentProcess(), 104, &res104, sizeof(res104));
-            ULONG res105 = 0; // ProcessReserved105 (105): no-op, kept at zero
-            fn(GetCurrentProcess(), 105, &res105, sizeof(res105));
-            ULONG res106 = 0; // ProcessReserved106 (106): no-op, kept at zero
-            fn(GetCurrentProcess(), 106, &res106, sizeof(res106));
-            ULONG res107 = 0; // ProcessReserved107 (107): no-op, kept at zero
-            fn(GetCurrentProcess(), 107, &res107, sizeof(res107));
-            ULONG res108 = 0; // ProcessReserved108 (108): no-op, kept at zero
-            fn(GetCurrentProcess(), 108, &res108, sizeof(res108));
-            ULONG res109 = 0; // ProcessReserved109 (109): no-op, kept at zero
-            fn(GetCurrentProcess(), 109, &res109, sizeof(res109));
-            ULONG res110 = 0; // ProcessReserved110 (110): no-op, kept at zero
-            fn(GetCurrentProcess(), 110, &res110, sizeof(res110));
-            ULONG res111 = 0; // ProcessReserved111 (111): no-op, kept at zero
-            fn(GetCurrentProcess(), 111, &res111, sizeof(res111));
-            ULONG res112 = 0; // ProcessReserved112 (112): no-op, kept at zero
-            fn(GetCurrentProcess(), 112, &res112, sizeof(res112));
-            ULONG res113 = 0; // ProcessReserved113 (113): no-op, kept at zero
-            fn(GetCurrentProcess(), 113, &res113, sizeof(res113));
-            ULONG res114 = 0; // ProcessReserved114 (114): no-op, kept at zero
-            fn(GetCurrentProcess(), 114, &res114, sizeof(res114));
-            ULONG res115 = 0; // ProcessReserved115 (115): no-op, kept at zero
-            fn(GetCurrentProcess(), 115, &res115, sizeof(res115));
-            ULONG res116 = 0; // ProcessReserved116 (116): no-op, kept at zero
-            fn(GetCurrentProcess(), 116, &res116, sizeof(res116));
-            ULONG res117 = 0; // ProcessReserved117 (117): no-op, kept at zero
-            fn(GetCurrentProcess(), 117, &res117, sizeof(res117));
-            ULONG res118 = 0; // ProcessReserved118 (118): no-op, kept at zero
-            fn(GetCurrentProcess(), 118, &res118, sizeof(res118));
-            ULONG res119 = 0; // ProcessReserved119 (119): no-op, kept at zero
-            fn(GetCurrentProcess(), 119, &res119, sizeof(res119));
-            ULONG res120 = 0; // ProcessReserved120 (120): no-op, kept at zero
-            fn(GetCurrentProcess(), 120, &res120, sizeof(res120));
-            ULONG res121 = 0; // ProcessReserved121 (121): no-op, kept at zero
-            fn(GetCurrentProcess(), 121, &res121, sizeof(res121));
-            ULONG res122 = 0; // ProcessReserved122 (122): no-op, kept at zero
-            fn(GetCurrentProcess(), 122, &res122, sizeof(res122));
-            ULONG res123 = 0; // ProcessReserved123 (123): no-op, kept at zero
-            fn(GetCurrentProcess(), 123, &res123, sizeof(res123));
-            fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
-            if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
-                ULONG ideal = 0;
-                for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
-                fn(GetCurrentProcess(), 1, &ideal, sizeof(ideal));
-            }
+            ULONG cookie = 0x1A2B3C4Du; // ProcessCookie (36): non-zero cookie
+            fn(GetCurrentProcess(), 36, &cookie, sizeof(cookie));
         }
     }
     // PEB debugger flags: BeingDebugged (PEB+0x02) and NtGlobalFlag

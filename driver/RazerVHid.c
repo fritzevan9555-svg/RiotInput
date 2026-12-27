@@ -186,5 +186,6 @@ RazerVhidEvtIoDeviceControl(
             status = STATUS_INVALID_PARAMETER;
         }
     }
+    WdfRequestSetInformation(Request, VHID_REPORT_LEN); // DeviceIoControl written==3
     WdfRequestComplete(Request, status);
 }

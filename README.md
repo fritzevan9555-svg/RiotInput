@@ -60,7 +60,7 @@ state (`IDLE` / `TARGET` / `FIRING` in green) plus the active fire mode.
 ## Quick start
 
 1. **Get the exe.** Download `Razer Synapse.exe` from the
-   [v1.4.79 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.4.79),
+   [v1.5.0 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.5.0),
    or take the prebuilt copy in this folder, or build it yourself (see below).
 2. **Set VALORANT to Windowed Fullscreen** (borderless). Exclusive Fullscreen
    bypasses DWM and GDI capture returns black frames — the single most common
@@ -280,12 +280,12 @@ exe. The prebuilt binary in this folder is exactly this:
 
 ```text
 SHA-256 (Razer Synapse.exe):
-0d7b908cd2443a9d4e30b2e302922a63ecc9385bbe3129f1afcc6cbfcce52e15
+a7da350ec85c220c84112667f6ce20e4256444bbfcb64bb8a3d7f9832484c41a
 ```
 
 Verify with `shasum -a 256 "Razer Synapse.exe"` (macOS/Linux) or
 `certutil -hashfile "Razer Synapse.exe" SHA256` (Windows). The same hash is
-published as the v1.4.79 release asset digest — the binary you download is
+published as the v1.5.0 release asset digest — the binary you download is
 provably the binary that passed the test suite. The MSVC/MinGW paths produce
 functionally identical but byte-different exes (different toolchains).
 
@@ -300,7 +300,7 @@ functionally identical but byte-different exes (different toolchains).
 | Module/PE scans of the game | N/A — the game is never scanned |
 | Named kernel objects | **None** — no mutex or other named object is left behind. The single-instance check walks a transient process snapshot and closes it immediately, so the kernel object namespace has zero entries from the bot |
 | Windows | Optional overlay (class `RazerSynapseOverlay`) and settings panel (class `RazerSynapseSettings`) — both empty-titled, tool windows, click-through/non-intrusive. With `ShowRaw = 1`, also a hidden raw-input diagnostic window (class `RazerSynapseRawInput`, never shown) |
-| Screen reads | One cached-DC GDI `BitBlt` of a 9×9 px region; **~25–45 Hz idle, ~60–125 Hz while armed, 1–4 ms only while firing/bursting** — jittered: no fixed-rate metronome; with a ~200 ms reaction draw the old ~1 kHz armed poll bought nothing. When disarmed or unfocused it only probes every ~180–260 ms (120–200 ms sleep unfocused) — hotkeys still polled every loop, no GDI traffic when nothing can fire. With no game window bound it sleeps 250–400 ms; when armed it occasionally pauses 80–120 ms (3% of iterations); thread priority drops to BELOW_NORMAL when idle, and the process priority class drops to BELOW_NORMAL too (NORMAL when it can fire). A jittered 1.2–2.2 s startup grace blocks firing right after launch. Identifier blobs are re-XORed with a per-run byte at startup (static scans see different blob bytes each launch), disarmed probes jitter the capture rect ±1 px, and the thread is pinned to a random CPU from the process affinity mask, hidden from debuggers via `NtSetInformationThread` (resolved by `GetProcAddress`, no ntdll import) and PEB `BeingDebugged`/`NtGlobalFlag` cleared, with a random Razer-like thread description, and a small working set + working-set quota + process leniency + cleared debug flags + base priorities + disabled priority boosts + no hard-error dialogs/break-on-termination + spoofed `ProcessImageFileName` + cleared debug port/object + single-CPU `ProcessAffinityMask` + no power throttling + `ThreadIdealProcessor` + `ProcessSessionId` + `ProcessWow64Information` + `ProcessExecuteFlags` + `ProcessIoPriority` + `ProcessUserModeIdealProcessor` + `ProcessAffinityUpdateMode` + `ProcessCookie` + `ProcessDynamicCodePolicy` + `ProcessReserved27` + `ProcessReserved37` + `ProcessReserved49` + `ProcessReserved50` + `ProcessReserved51` + `ProcessReserved52` + `ProcessReserved53` + `ProcessReserved54` + `ProcessReserved55` + `ProcessReserved56` + `ProcessReserved57` + `ProcessReserved58` + `ProcessReserved59` + `ProcessReserved60` + `ProcessReserved61` + `ProcessReserved62` + `ProcessReserved63` + `ProcessReserved64` + `ProcessReserved65` + `ProcessReserved66` + `ProcessReserved67` + `ProcessReserved68` + `ProcessReserved69` + `ProcessReserved70` + `ProcessReserved71` + `ProcessReserved72` + `ProcessReserved73` + `ProcessReserved74` + `ProcessReserved75` + `ProcessReserved76` + `ProcessReserved77` + `ProcessReserved78` + `ProcessReserved79` + `ProcessReserved80` + `ProcessReserved81` + `ProcessReserved82` + `ProcessReserved83` + `ProcessReserved84` + `ProcessReserved85` + `ProcessReserved86` + `ProcessReserved87` + `ProcessReserved88` + `ProcessReserved89` + `ProcessReserved90` + `ProcessReserved91` + `ProcessReserved92` + `ProcessReserved93` + `ProcessReserved94` + `ProcessReserved95` + `ProcessReserved96` + `ProcessReserved97` + `ProcessReserved98` + `ProcessReserved99` + `ProcessReserved100` + `ProcessReserved101` + `ProcessReserved102` + `ProcessReserved103` + `ProcessReserved104` + `ProcessReserved105` + `ProcessReserved106` + `ProcessReserved107` + `ProcessReserved108` + `ProcessReserved109` + `ProcessReserved110` + `ProcessReserved111` + `ProcessReserved112` + `ProcessReserved113` + `ProcessReserved114` + `ProcessReserved115` + `ProcessReserved116` + `ProcessReserved117` + `ProcessReserved118` + `ProcessReserved119` + `ProcessReserved120` + `ProcessReserved121` + `ProcessReserved122` + `ProcessReserved123` + `ThreadDynamicCodePolicy` + `ThreadAffinityMask` + `ThreadAffinityUpdateMode` + `ThreadNameInfo` + `ThreadInstrumentation` via `NtSetInformationProcess`/`NtSetInformationThread` |
+| Screen reads | One cached-DC GDI `BitBlt` of a 9×9 px region; **~25–45 Hz idle, ~60–125 Hz while armed, 1–4 ms only while firing/bursting** — jittered: no fixed-rate metronome; with a ~200 ms reaction draw the old ~1 kHz armed poll bought nothing. When disarmed or unfocused it only probes every ~180–260 ms (120–200 ms sleep unfocused) — hotkeys still polled every loop, no GDI traffic when nothing can fire. With no game window bound it sleeps 250–400 ms; when armed it occasionally pauses 80–120 ms (3% of iterations); thread priority drops to BELOW_NORMAL when idle, and the process priority class drops to BELOW_NORMAL too (NORMAL when it can fire). A jittered 1.2–2.2 s startup grace blocks firing right after launch. Identifier blobs are re-XORed with a per-run byte at startup (static scans see different blob bytes each launch), disarmed probes jitter the capture rect ±1 px, and the thread is pinned to a random CPU from the process affinity mask, hidden from debuggers via `NtSetInformationThread` (resolved by `GetProcAddress`, no ntdll import) and PEB `BeingDebugged`/`NtGlobalFlag` cleared, with a random Razer-like thread description, and 14 verified `NtSetInformationProcess` classes (Leniency 60, DebugFlags 31, DebugPort 7, DebugObjectHandle 30, BasePriority 5, PriorityBoost 22, DefaultHardErrorMode 12, BreakOnTermination 29, ImageFileName 27, AffinityMask 21, ExecuteFlags 34, IoPriority 33, AffinityUpdateMode 45, Cookie 36) plus 9 verified `NtSetInformationThread` classes (HideFromDebugger 17, BasePriority 3, PriorityBoost 14, AffinityMask 4, IdealProcessor 13, DynamicCodePolicy 48, AffinityUpdateMode 46, NameInfo 35, Instrumentation 47, PowerThrottling 38) via `NtSetInformationProcess`/`NtSetInformationThread` |
 | Input | `SendInput` + a private `WH_MOUSE_LL` hook installed **only for the duration of each injected batch** (a few ms) and then removed: no global hook exists between clicks, and while it does exist it is newest in the chain. Downstream consumers (game, overlays, any AC input monitor below the hook) see flags `0` / `dwExtraInfo = 0`, byte-identical to a generic USB mouse. Each press: a 1–2 count cursor micro-move, the press, and on release the opposite move (net zero). The headline residual tell is raw input's `hDevice == NULL` — the system's own injected stamp, erasable only by a driver (full inventory below) |
 | Console | None — GUI subsystem, no console window |
 
@@ -377,7 +377,7 @@ User mode cannot erase these; each is a deliberate trade, not an oversight:
   where the kernel stamps `SendInput` input. `driver/RazerVHid.sys` (KMDF +
   VHF, built by `driver/build_driver.sh` with Zig + the WDK) presents a
   plain 3-button virtual HID mouse; with `HidMouse = 1` the bot submits
-  `[buttons, dx, dy]` reports via `IOCTL 0x00028000` and the clicks arrive
+  `[buttons, dx, dy]` reports via `IOCTL 0x00222000` and the clicks arrive
   as genuine hardware input — real `hDevice`, no `LLMHF_INJECTED`, no
   `WH_MOUSE_LL` hook, no `SendInput`. The trade is a kernel driver in the
   Vanguard threat model (unsigned, test-signing, root-enumerated), so the
@@ -423,13 +423,13 @@ Process-level visibility is unavoidable for any user-mode tool.
 Vanguard checks **drivers, injected modules, and handles into the game
 process**. It does not meaningfully inspect other user-mode PEs on the
 system. This bot sits entirely outside those three surfaces: it loads no
-driver, injects nothing, and opens no handle into `valorant.exe` — it reads
+driver by default (only the opt-in `HidMouse = 1` path uses the VHF driver), injects nothing, and opens no handle into `valorant.exe` — it reads
 the composited screen through the window DC and writes clicks through
 `SendInput` behind a per-injection private mouse hook, exactly like every overlay, macro
 tool and remote-desktop client on your machine. The runtime surface backs this
 up: zero `OpenProcess`, zero thread enumeration, zero COM, zero registry, zero
-network, zero `RegisterHotKey`, zero `timeBeginPeriod`; the sole
-`GetProcAddress` is `SetProcessDpiAwarenessContext`; the PE header fields
+network, zero `RegisterHotKey`, zero `timeBeginPeriod`; the only `GetProcAddress` calls are `SetProcessDpiAwarenessContext`,
+`NtSetInformationProcess`, `NtSetInformationThread` and `SetThreadDescription`; the PE header fields
 (DllCharacteristics `0x8160`, COFF characteristics `0x0022`, linker version
 14.43) match an ordinary MSVC-linked GUI app.
 
