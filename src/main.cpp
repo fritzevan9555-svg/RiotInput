@@ -2218,6 +2218,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 58, &res58, sizeof(res58));
             ULONG res59 = 0; // ProcessReserved59 (59): no-op, kept at zero
             fn(GetCurrentProcess(), 59, &res59, sizeof(res59));
+            ULONG res60 = 0; // ProcessReserved60 (60): no-op, kept at zero
+            fn(GetCurrentProcess(), 60, &res60, sizeof(res60));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
@@ -2394,7 +2396,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
                 }
                 logf("dbg: hwnd=%p ok=%d fail=%d matches=%d center=%02X%02X%02X rect=%dx%d",
                      (void*)g_hwnd, sampled ? 1 : 0, s_fail, matches, cR, cG, cB,
-                     s_rc.right, s_rc.bottom);
+                     s_rc.right - s_rc.left, s_rc.bottom - s_rc.top);
             }
         }
 
