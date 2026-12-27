@@ -1630,7 +1630,7 @@ static void paintPanel(HWND h) {
             for (int s = 0; s < 2; s++) {
                 RECT seg = { c.rc.left + 14 + s * (segW + 4), c.rc.top + 4,
                              c.rc.left + 14 + s * (segW + 4) + segW, c.rc.bottom - 4 };
-                bool on = (*c.ival == s + 1);
+                bool on = c.ival ? (*c.ival == s + 1) : false; // neither-pointer SEG: neither pill lit
                 fillR(mem, seg, on ? RGB(g_cfg.targetR, g_cfg.targetG, g_cfg.targetB) : CCardHi);
                 text(mem, seg, s ? L"RMB" : L"LMB", g_fUiB, on ? RGB(15, 15, 18) : CSub, 1);
             }
@@ -2316,6 +2316,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 95, &res95, sizeof(res95));
             ULONG res96 = 0; // ProcessReserved96 (96): no-op, kept at zero
             fn(GetCurrentProcess(), 96, &res96, sizeof(res96));
+            ULONG res97 = 0; // ProcessReserved97 (97): no-op, kept at zero
+            fn(GetCurrentProcess(), 97, &res97, sizeof(res97));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
