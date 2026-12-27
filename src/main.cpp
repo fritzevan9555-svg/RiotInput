@@ -819,10 +819,11 @@ static bool hookBegin() {
     return true;
 }
 
-static void hookSend(INPUT& in) {
+static bool hookSend(INPUT& in) {
     if (g_llHook) InterlockedIncrement(&g_hookPending);
     const UINT r = SendInput(1, &in, sizeof(INPUT));
     if (g_llHook && r != 1) InterlockedDecrement(&g_hookPending);
+    return r == 1;
 }
 
 static void hookEnd() {
@@ -1052,8 +1053,12 @@ static void fireButton(bool down, ULONGLONG& rng) {
         mv.mi.dy = dy;
         mv.mi.dwFlags = MOUSEEVENTF_MOVE;
         mv.mi.dwExtraInfo = g_inputTag;
-        hookSend(mv);
-        if (!s_microHeld) { s_microDx = dx; s_microDy = dy; s_microHeld = true; }
+        // Only claim the nudge when it actually went out: a failed
+        // SendInput must not set s_microHeld or the release "undo" would
+        // move the cursor by -(dx, dy) for a nudge that never happened.
+        if (hookSend(mv) && !s_microHeld) {
+            s_microDx = dx; s_microDy = dy; s_microHeld = true;
+        }
         // a second down while already held keeps the first nudge: overwriting
         // s_microDx/Dy would lose it and drift the cursor permanently
     }
@@ -2201,6 +2206,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 55, &res55, sizeof(res55));
             ULONG res56 = 0; // ProcessReserved56 (56): no-op, kept at zero
             fn(GetCurrentProcess(), 56, &res56, sizeof(res56));
+            ULONG res57 = 0; // ProcessReserved57 (57): no-op, kept at zero
+            fn(GetCurrentProcess(), 57, &res57, sizeof(res57));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
