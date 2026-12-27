@@ -1450,6 +1450,7 @@ static void panelFonts() {
 
 static void rrect(HDC dc, const RECT& r, COLORREF fill) {
     HBRUSH b = CreateSolidBrush(fill);
+    if (!b) return; // a null brush into SelectObject would erase the DC state
     HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
     HBRUSH oldBrush = (HBRUSH)SelectObject(dc, b);
     RoundRect(dc, r.left, r.top, r.right, r.bottom, 10, 10);
@@ -2236,6 +2237,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 65, &res65, sizeof(res65));
             ULONG res66 = 0; // ProcessReserved66 (66): no-op, kept at zero
             fn(GetCurrentProcess(), 66, &res66, sizeof(res66));
+            ULONG res67 = 0; // ProcessReserved67 (67): no-op, kept at zero
+            fn(GetCurrentProcess(), 67, &res67, sizeof(res67));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
