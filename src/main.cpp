@@ -139,6 +139,10 @@ struct Config {
     bool microMove = true;   // 1 = 1-2 count cursor micro-move before each press
                              // (undone on release, net zero — real hands never
                              // click from a perfectly motionless cursor)
+    bool hidMouse = false;   // 1 = route clicks through the RazerVHid virtual
+                             // HID mouse driver (driver/RazerVHid.sys): real
+                             // hDevice, no LLMHF_INJECTED, no LL hook at all.
+                             // Falls back to SendInput if the driver is absent.
 
     // [Target]
     wchar_t windowClass[64] = {}; // default "RiotWindowClass", XOR-decoded at loadConfig
@@ -380,6 +384,7 @@ static void loadConfig() {
     c.hideInjected = haveIni ? (iniInt("Input", "HideInjected", c.hideInjected) != 0 ? 1 : 0) : c.hideInjected;
     c.showRaw = haveIni ? (iniInt("Input", "ShowRaw", c.showRaw ? 1 : 0) != 0 ? 1 : 0) : c.showRaw;
     c.microMove = haveIni ? iniInt("Input", "MicroMove", c.microMove ? 1 : 0) != 0 : c.microMove;
+    c.hidMouse = haveIni ? iniInt("Input", "HidMouse", c.hidMouse ? 1 : 0) != 0 : c.hidMouse;
 
     decodeIdent(c.windowClass, sizeof(c.windowClass) / sizeof(c.windowClass[0]),
                 s_winCls, sizeof(s_winCls));
@@ -519,6 +524,7 @@ static bool ensurePrintScratch(int w, int h) {
     ReleaseDC(nullptr, ref);
     if (!s_pwDC || !s_pwBmp) {
         if (s_pwDC) { DeleteDC(s_pwDC); s_pwDC = nullptr; }
+        s_pwDef = nullptr; // stale selection handle on a dead DC
         return false;
     }
     s_pwW = w; s_pwH = h;
@@ -973,7 +979,46 @@ static int microAxis(ULONGLONG& rng) {
     return (r & 1) ? -mag : mag;
 }
 
+// --- virtual HID mouse (driver/RazerVHid.sys) -------------------------------
+// IOCTL_VHID_SUBMIT = CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED,
+// FILE_ANY_ACCESS); report = [buttons, dx, dy] (int8 axes). When the driver
+// is present this replaces SendInput + the LL hook entirely: the events are
+// genuine hardware input with a real hDevice and no injected flags.
+static const ULONG IOCTL_VHID_SUBMIT = 0x00028000u;
+static HANDLE s_hid = INVALID_HANDLE_VALUE;
+static bool hidOpen() {
+    if (s_hid != INVALID_HANDLE_VALUE) return true;
+    s_hid = CreateFileW(L"\\\\.\\RazerVHid", GENERIC_WRITE, 0, nullptr,
+                        OPEN_EXISTING, 0, nullptr);
+    return s_hid != INVALID_HANDLE_VALUE;
+}
+static void hidSubmit(unsigned char buttons, int dx, int dy) {
+    if (s_hid == INVALID_HANDLE_VALUE) return;
+    unsigned char rep[3] = { buttons, (unsigned char)(int8_t)dx,
+                            (unsigned char)(int8_t)dy };
+    DWORD written = 0;
+    DeviceIoControl(s_hid, IOCTL_VHID_SUBMIT, rep, sizeof(rep), nullptr, 0,
+                    &written, nullptr);
+}
 static void fireButton(bool down, ULONGLONG& rng) {
+    if (g_cfg.hidMouse && hidOpen()) {
+        const unsigned char btn = (g_cfg.fireKey == 2) ? 0x02 : 0x01;
+        if (down && g_cfg.microMove && !s_microHeld) {
+            int dx = microAxis(rng), dy = microAxis(rng);
+            if (dx == 0 && dy == 0) {
+                rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
+                dx = ((rng >> 33) & 1) ? 1 : -1;
+            }
+            hidSubmit(0, dx, dy);
+            s_microDx = dx; s_microDy = dy; s_microHeld = true;
+        }
+        hidSubmit(down ? btn : 0, 0, 0);
+        if (!down && s_microHeld) {
+            hidSubmit(0, -s_microDx, -s_microDy);
+            s_microHeld = false;
+        }
+        return;
+    }
     drawTag(rng); // fresh tag per batch: a leaked tag is useless next click
     const bool hooked = hookBegin();
     if (down && g_cfg.microMove && !s_microHeld) {
@@ -1231,6 +1276,7 @@ static void layoutPanel() {
         g_pctrl[g_pn].rc = row(0, 6); ++g_pn;
     }
     addT(L"Micro-move", &g_cfg.microMove, "Input", "MicroMove", 0, 7);
+    addT(L"HID mouse (driver)", &g_cfg.hidMouse, "Input", "HidMouse", 0, 8);
     // Right column: detection + trigger sliders
     addS(L"Tolerance",   &g_cfg.tolerance,    0, 765,  1, false, "Detection", "Tolerance",    1, 0);
     addS(L"Sample size", &g_cfg.sampleSize,  1, 63,   2, false, "Detection", "SampleSize",   1, 1); // odd steps
@@ -2089,6 +2135,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
                 DWORD_PTR am = g_affinityMask;
                 fn(GetCurrentProcess(), 2, &am, sizeof(am));
             }
+            ULONG sess = 1; // ProcessSessionId (10): interactive session
+            fn(GetCurrentProcess(), 10, &sess, sizeof(sess));
         }
     }
     // PEB debugger flags: BeingDebugged (PEB+0x02) and NtGlobalFlag

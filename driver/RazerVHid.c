@@ -1,0 +1,190 @@
+// RazerVHid.c — minimal VHF HID-source mouse driver for the triggerbot.
+//
+// Presents a plain 3-button relative mouse to Windows as a HID device, so
+// clicks/moves sent by the bot arrive in the game as REAL hardware input:
+//   - RAWINPUTHEADER.hDevice is the virtual HID device's handle (non-NULL)
+//   - no LLMHF_INJECTED flag, no WH_MOUSE_LL hook needed at all
+//   - no SendInput, no injected dwExtraInfo
+//
+// KMDF function driver + Virtual HID Framework (vhf.sys lower filter).
+// Built with zig + WDK headers (see build_driver.sh).
+//
+// User-mode interface: CreateFile("\\\\.\\RazerVHid") then
+// DeviceIoControl(IOCTL_VHID_SUBMIT, 3-byte report) -> VhfReadReportSubmit.
+
+#define _AMD64_ 1
+#define AMD64 1
+#define _KERNEL_MODE 1
+#define POOL_NX_OPTIN 1
+#include <ntddk.h>
+#include <wdf.h>
+#include <vhf.h>
+
+#define VHID_REPORT_LEN 3   // [buttons, dx, dy]
+
+// HID report descriptor: 3 buttons + 5 pad bits, X/Y relative int8.
+static const UCHAR g_MouseReportDescriptor[] = {
+    0x05, 0x01,             // Usage Page (Generic Desktop)
+    0x09, 0x02,             // Usage (Mouse)
+    0xA1, 0x01,             // Collection (Application)
+    0x09, 0x01,             //   Usage (Pointer)
+    0xA1, 0x00,             //   Collection (Physical)
+    0x05, 0x09,             //     Usage Page (Button)
+    0x19, 0x01,             //     Usage Minimum (1)
+    0x29, 0x03,             //     Usage Maximum (3)
+    0x15, 0x00,             //     Logical Minimum (0)
+    0x25, 0x01,             //     Logical Maximum (1)
+    0x95, 0x03,             //     Report Count (3)
+    0x75, 0x01,             //     Report Size (1)
+    0x81, 0x02,             //     Input (Data, Var, Abs)
+    0x95, 0x01,             //     Report Count (1)
+    0x75, 0x05,             //     Report Size (5)
+    0x81, 0x03,             //     Input (Const, Var, Abs) padding
+    0x05, 0x01,             //     Usage Page (Generic Desktop)
+    0x09, 0x30,             //     Usage (X)
+    0x09, 0x31,             //     Usage (Y)
+    0x15, 0x81,             //     Logical Minimum (-127)
+    0x25, 0x7F,             //     Logical Maximum (127)
+    0x75, 0x08,             //     Report Size (8)
+    0x95, 0x02,             //     Report Count (2)
+    0x81, 0x06,             //     Input (Data, Var, Rel)
+    0xC0,                   //   End Collection
+    0xC0                    // End Collection
+};
+
+// IOCTL_VHID_SUBMIT: input = VHID_REPORT_LEN bytes (METHOD_BUFFERED).
+#define IOCTL_VHID_SUBMIT CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
+typedef struct _DEVICE_CONTEXT {
+    VHFHANDLE VhfHandle;
+} DEVICE_CONTEXT, *PDEVICE_CONTEXT;
+
+WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEVICE_CONTEXT, DeviceGetContext)
+
+DRIVER_INITIALIZE DriverEntry;
+EVT_WDF_DRIVER_DEVICE_ADD RazerVhidEvtDeviceAdd;
+EVT_WDF_OBJECT_CONTEXT_CLEANUP RazerVhidEvtCleanup;
+EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL RazerVhidEvtIoDeviceControl;
+
+NTSTATUS
+DriverEntry(
+    _In_ PDRIVER_OBJECT  DriverObject,
+    _In_ PUNICODE_STRING RegistryPath
+    )
+{
+    WDF_DRIVER_CONFIG config;
+
+    WDF_DRIVER_CONFIG_INIT(&config, RazerVhidEvtDeviceAdd);
+    return WdfDriverCreate(DriverObject, RegistryPath,
+                           WDF_NO_OBJECT_ATTRIBUTES, &config, WDF_NO_HANDLE);
+}
+
+NTSTATUS
+RazerVhidEvtDeviceAdd(
+    _In_ WDFDRIVER       Driver,
+    _Inout_ PWDFDEVICE_INIT DeviceInit
+    )
+{
+    WDF_OBJECT_ATTRIBUTES attrs;
+    WDF_IO_QUEUE_CONFIG   qcfg;
+    WDFQUEUE              queue;
+    WDFDEVICE             device;
+    PDEVICE_CONTEXT       ctx;
+    VHF_CONFIG            vhf;
+    NTSTATUS              status;
+
+    UNREFERENCED_PARAMETER(Driver);
+
+    {
+        DECLARE_CONST_UNICODE_STRING(devName, L"\\Device\\RazerVHid");
+        DECLARE_CONST_UNICODE_STRING(sddl,
+            L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;WD)");
+        status = WdfDeviceInitAssignName(DeviceInit, &devName);
+        if (!NT_SUCCESS(status)) return status;
+        status = WdfDeviceInitAssignSDDLString(DeviceInit, &sddl);
+        if (!NT_SUCCESS(status)) return status;
+    }
+
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attrs, DEVICE_CONTEXT);
+    attrs.EvtCleanupCallback = RazerVhidEvtCleanup;
+
+    status = WdfDeviceCreate(&DeviceInit, &attrs, &device);
+    if (!NT_SUCCESS(status)) return status;
+
+    ctx = DeviceGetContext(device);
+    ctx->VhfHandle = NULL;
+
+    {
+        DECLARE_CONST_UNICODE_STRING(symLink, L"\\DosDevices\\RazerVHid");
+        status = WdfDeviceCreateSymbolicLink(device, &symLink);
+        if (!NT_SUCCESS(status)) return status;
+    }
+
+    WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&qcfg, WdfIoQueueDispatchParallel);
+    qcfg.EvtIoDeviceControl = RazerVhidEvtIoDeviceControl;
+    status = WdfIoQueueCreate(device, &qcfg, WDF_NO_OBJECT_ATTRIBUTES, &queue);
+    if (!NT_SUCCESS(status)) return status;
+
+    VHF_CONFIG_INIT(&vhf,
+                    WdfDeviceWdmGetDeviceObject(device),
+                    sizeof(g_MouseReportDescriptor),
+                    (PUCHAR)g_MouseReportDescriptor);
+    vhf.VendorID = 0x1532;      // Razer
+    vhf.ProductID = 0x0099;     // virtual mouse
+    vhf.VersionNumber = 0x0110;
+
+    status = VhfCreate(&vhf, &ctx->VhfHandle);
+    if (!NT_SUCCESS(status)) {
+        ctx->VhfHandle = NULL;
+        return status;
+    }
+    status = VhfStart(ctx->VhfHandle);
+    if (!NT_SUCCESS(status)) {
+        VhfDelete(ctx->VhfHandle, TRUE);
+        ctx->VhfHandle = NULL;
+        return status;
+    }
+    return STATUS_SUCCESS;
+}
+
+VOID
+RazerVhidEvtCleanup(
+    _In_ WDFOBJECT DeviceObject
+    )
+{
+    PDEVICE_CONTEXT ctx = DeviceGetContext(DeviceObject);
+    if (ctx->VhfHandle) {
+        VhfDelete(ctx->VhfHandle, TRUE);
+        ctx->VhfHandle = NULL;
+    }
+}
+
+VOID
+RazerVhidEvtIoDeviceControl(
+    _In_ WDFQUEUE   Queue,
+    _In_ WDFREQUEST Request,
+    _In_ size_t     OutputBufferLength,
+    _In_ size_t     InputBufferLength,
+    _In_ ULONG      IoControlCode
+    )
+{
+    PDEVICE_CONTEXT ctx = DeviceGetContext(WdfIoQueueGetDevice(Queue));
+    NTSTATUS        status = STATUS_INVALID_DEVICE_REQUEST;
+
+    UNREFERENCED_PARAMETER(OutputBufferLength);
+
+    if (IoControlCode == IOCTL_VHID_SUBMIT && ctx->VhfHandle) {
+        PVOID buf = NULL;
+        if (InputBufferLength >= VHID_REPORT_LEN &&
+            NT_SUCCESS(WdfRequestRetrieveInputBuffer(Request, VHID_REPORT_LEN, &buf, NULL))) {
+            HID_XFER_PACKET pkt;
+            pkt.reportBuffer = (PUCHAR)buf;
+            pkt.reportBufferLen = VHID_REPORT_LEN;
+            pkt.reportId = 0;
+            status = VhfReadReportSubmit(ctx->VhfHandle, &pkt);
+        } else {
+            status = STATUS_INVALID_PARAMETER;
+        }
+    }
+    WdfRequestComplete(Request, status);
+}
