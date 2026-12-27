@@ -386,7 +386,10 @@ User mode cannot erase these; each is a deliberate trade, not an oversight:
   without the driver).
   **Status: driver builds clean (PE32+ native, `WDFLDR.SYS`/`ntoskrnl`
   imports) but is untested on real Windows yet — `hDevice != NULL` is
-  claimed only after a `pnputil` install + raw-input check there.**
+  claimed only after a `pnputil` install + raw-input check there. The
+  shipped `driver/RazerVHid.sys` predates the v1.5.2 driver source
+  (output-buffer echo); rebuild it with `driver/build_driver.sh`
+  before installing.**
 - **Hook-chain ordering (now a tiny window).** Because the hook is installed
   immediately before each injected batch, it is the newest hook in the chain
   and sits above every hook already installed (Vanguard's included); only a
