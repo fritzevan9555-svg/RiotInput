@@ -335,6 +335,7 @@ static void loadConfig() {
     // image and renaming the exe renames its sidecar files too.
     wchar_t exePath[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    exePath[MAX_PATH - 1] = 0; // a full buffer may lack a terminator
     std::wstring exe(exePath);
     size_t slash = exe.find_last_of(L"\\/");
     std::wstring dir = (slash == std::wstring::npos) ? std::wstring() : exe.substr(0, slash);
@@ -2029,6 +2030,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 0, ws, sizeof(ws));
             ULONG lenient = 1; // ProcessLeniency (60)
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient));
+            ULONG dbgFlags = 0; // ProcessDebugFlags (31): clear debug flag
+            fn(GetCurrentProcess(), 31, &dbgFlags, sizeof(dbgFlags));
+            HANDLE dbgObj = nullptr; // ProcessDebugObjectHandle (30): best-effort
+            fn(GetCurrentProcess(), 30, &dbgObj, sizeof(dbgObj));
         }
     }
     // PEB debugger flags: BeingDebugged (PEB+0x02) and NtGlobalFlag
