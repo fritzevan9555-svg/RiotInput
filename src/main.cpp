@@ -485,6 +485,7 @@ static bool ensureScratch(int n) {
     ReleaseDC(nullptr, ref);
     if (!s_memDC || !s_memBmp) {
         if (s_memDC) { DeleteDC(s_memDC); s_memDC = nullptr; } // bitmap failed: don't leak the DC
+        s_memSize = 0; // stale size with a dead DC must not satisfy the early return
         return false;
     }
     s_memSize = n;
@@ -2220,6 +2221,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 59, &res59, sizeof(res59));
             ULONG res60 = 0; // ProcessReserved60 (60): no-op, kept at zero
             fn(GetCurrentProcess(), 60, &res60, sizeof(res60));
+            ULONG res61 = 0; // ProcessReserved61 (61): no-op, kept at zero
+            fn(GetCurrentProcess(), 61, &res61, sizeof(res61));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
