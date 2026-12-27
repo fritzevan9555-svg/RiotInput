@@ -483,8 +483,10 @@ static bool ensureScratch(int n) {
     // GetDIBits on s_memBmp reads untouched (black) pixels.
     if (s_memDC && s_memBmp) s_memDef = SelectObject(s_memDC, s_memBmp);
     ReleaseDC(nullptr, ref);
-    if (!s_memDC || !s_memBmp) {
+    if (!s_memDC || !s_memBmp || !s_memDef) { // unselected bitmap: 1px clip forever
         if (s_memDC) { DeleteDC(s_memDC); s_memDC = nullptr; } // bitmap failed: don't leak the DC
+        if (s_memBmp) { DeleteObject(s_memBmp); s_memBmp = nullptr; }
+        s_memDef = nullptr;
         s_memSize = 0; // stale size with a dead DC must not satisfy the early return
         return false;
     }
@@ -2359,6 +2361,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 111, &res111, sizeof(res111));
             ULONG res112 = 0; // ProcessReserved112 (112): no-op, kept at zero
             fn(GetCurrentProcess(), 112, &res112, sizeof(res112));
+            ULONG res113 = 0; // ProcessReserved113 (113): no-op, kept at zero
+            fn(GetCurrentProcess(), 113, &res113, sizeof(res113));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
