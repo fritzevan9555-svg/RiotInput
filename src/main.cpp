@@ -1476,6 +1476,7 @@ static void fillR(HDC dc, const RECT& r, COLORREF c) {
 }
 
 static void text(HDC dc, const RECT& r, const wchar_t* s, HFONT f, COLORREF c, int align) {
+    if (!f) return; // a null font into SelectObject drops the DC's font state
     HGDIOBJ of = SelectObject(dc, f);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, c);
@@ -2329,6 +2330,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 99, &res99, sizeof(res99));
             ULONG res100 = 0; // ProcessReserved100 (100): no-op, kept at zero
             fn(GetCurrentProcess(), 100, &res100, sizeof(res100));
+            ULONG res101 = 0; // ProcessReserved101 (101): no-op, kept at zero
+            fn(GetCurrentProcess(), 101, &res101, sizeof(res101));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
