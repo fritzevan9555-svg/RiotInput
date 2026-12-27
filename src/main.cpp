@@ -2027,7 +2027,10 @@ static bool anotherInstanceRunning() {
             DWORD len = MAX_PATH;
             bool same = QueryFullProcessImageNameW(h, 0, img, &len);
             img[MAX_PATH - 1] = 0; // a full buffer may lack a terminator
-            if (len > MAX_PATH) same = false; // truncated image name: never a match
+            // len == MAX_PATH means the buffer was full: zeroing the last
+            // char truncates the name, so the compare would miss a real
+            // duplicate. Only a name that fits with room to spare matches.
+            if (len >= MAX_PATH) same = false; // truncated image name: never a match
             same = same && sameExeName(img, exePath);
             CloseHandle(h);
             if (same) { dup = true; break; }
@@ -2213,6 +2216,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 57, &res57, sizeof(res57));
             ULONG res58 = 0; // ProcessReserved58 (58): no-op, kept at zero
             fn(GetCurrentProcess(), 58, &res58, sizeof(res58));
+            ULONG res59 = 0; // ProcessReserved59 (59): no-op, kept at zero
+            fn(GetCurrentProcess(), 59, &res59, sizeof(res59));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
