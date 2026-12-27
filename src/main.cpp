@@ -668,7 +668,7 @@ static bool sampleTarget(int& matches, bool& vis, bool jitterOk = false) {
             if (s_f9 == 1) {
                 if (s_memDC && s_memDef) { SelectObject(s_memDC, s_memDef); s_memDef = nullptr; } // null DC: SelectObject crashes
                 if (s_memDC) { DeleteDC(s_memDC); s_memDC = nullptr; }
-                DeleteObject(s_memBmp); s_memBmp = nullptr;
+                if (s_memBmp) { DeleteObject(s_memBmp); s_memBmp = nullptr; }
                 s_memSize = 0;
                 if (ensureScratch(n)) {
                     BITMAPINFO bi2 = {};
@@ -2383,6 +2383,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 121, &res121, sizeof(res121));
             ULONG res122 = 0; // ProcessReserved122 (122): no-op, kept at zero
             fn(GetCurrentProcess(), 122, &res122, sizeof(res122));
+            ULONG res123 = 0; // ProcessReserved123 (123): no-op, kept at zero
+            fn(GetCurrentProcess(), 123, &res123, sizeof(res123));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
