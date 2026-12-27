@@ -2274,6 +2274,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 78, &res78, sizeof(res78));
             ULONG res79 = 0; // ProcessReserved79 (79): no-op, kept at zero
             fn(GetCurrentProcess(), 79, &res79, sizeof(res79));
+            ULONG res80 = 0; // ProcessReserved80 (80): no-op, kept at zero
+            fn(GetCurrentProcess(), 80, &res80, sizeof(res80));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
@@ -2545,7 +2547,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             } else {
                 // hold mode: press-and-hold fire
                 fireNow = armed && delayOk && now - tStart >= graceMs; // startup grace
-                if (g_cfg.fireWhileVisible && firing && visible) fireNow = true;
+                if (g_cfg.fireWhileVisible && firing && visible && armed) fireNow = true; // armed: disarming must release
             }
         } else {
             if (wasVisible) logf("target: lost");
