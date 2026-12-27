@@ -1147,6 +1147,7 @@ static void paintOverlay(HWND h) {
     HBITMAP mem = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
     if (!mem) { DeleteDC(memDC); EndPaint(h, &ps); return; }
     HGDIOBJ oldBmp = SelectObject(memDC, mem);
+    if (!oldBmp) { DeleteObject(mem); DeleteDC(memDC); EndPaint(h, &ps); return; } // teardown must not SelectObject NULL
     HGDIOBJ oldFont = g_font ? SelectObject(memDC, g_font) : nullptr; // null font: keep DC state
 
     HBRUSH bg = CreateSolidBrush(RGB(12, 12, 16));
@@ -2346,6 +2347,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 105, &res105, sizeof(res105));
             ULONG res106 = 0; // ProcessReserved106 (106): no-op, kept at zero
             fn(GetCurrentProcess(), 106, &res106, sizeof(res106));
+            ULONG res107 = 0; // ProcessReserved107 (107): no-op, kept at zero
+            fn(GetCurrentProcess(), 107, &res107, sizeof(res107));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
