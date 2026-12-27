@@ -1640,7 +1640,7 @@ static void paintPanel(HWND h) {
             text(mem, lr, c.label, g_fUi, CText, 0);
             RECT kb = { c.rc.right - 130, c.rc.top + 3, c.rc.right - 12, c.rc.bottom - 3 };
             fillR(mem, kb, g_panelCapture ? RGB(45, 45, 55) : CCardHi);
-            text(mem, kb, g_panelCapture ? L"press a key\u2026" : vkName(*c.ival).c_str(), g_fMono,
+            text(mem, kb, g_panelCapture ? L"press a key\u2026" : vkName(c.ival ? *c.ival : 0).c_str(), g_fMono, // null ival: key 0
                  g_panelCapture ? RGB(g_cfg.targetR, g_cfg.targetG, g_cfg.targetB) : CText, 1);
             break;
         }
@@ -2318,6 +2318,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 96, &res96, sizeof(res96));
             ULONG res97 = 0; // ProcessReserved97 (97): no-op, kept at zero
             fn(GetCurrentProcess(), 97, &res97, sizeof(res97));
+            ULONG res98 = 0; // ProcessReserved98 (98): no-op, kept at zero
+            fn(GetCurrentProcess(), 98, &res98, sizeof(res98));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
