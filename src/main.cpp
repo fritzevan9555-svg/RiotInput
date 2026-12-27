@@ -978,7 +978,9 @@ static void fireButton(bool down, ULONGLONG& rng) {
         mv.mi.dwFlags = MOUSEEVENTF_MOVE;
         mv.mi.dwExtraInfo = g_inputTag;
         hookSend(mv);
-        s_microDx = dx; s_microDy = dy; s_microHeld = true;
+        if (!s_microHeld) { s_microDx = dx; s_microDy = dy; s_microHeld = true; }
+        // a second down while already held keeps the first nudge: overwriting
+        // s_microDx/Dy would lose it and drift the cursor permanently
     }
     INPUT in = {};
     in.type = INPUT_MOUSE;
@@ -2003,6 +2005,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         auto fn = ntdll ? (NtSetInfoThreadFn)GetProcAddress(ntdll, "NtSetInformationThread") : nullptr;
         if (fn) { ULONG hide = 1; fn(GetCurrentThread(), 0x11, &hide, sizeof(hide)); }
         if (fn) { LONG bp = 8; fn(GetCurrentThread(), 5, &bp, sizeof(bp)); } // ThreadBasePriority (5)
+        if (fn) { ULONG nb = 0; fn(GetCurrentThread(), 24, &nb, sizeof(nb)); } // ThreadPriorityBoost (24)
     }
     // Thread description (visible in debuggers / Task Manager thread
     // lists): a Razer-like name, picked at random per run. Resolved via
@@ -2039,6 +2042,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 30, &dbgObj, sizeof(dbgObj));
             LONG basePrio = 8; // ProcessBasePriority (5): NORMAL base
             fn(GetCurrentProcess(), 5, &basePrio, sizeof(basePrio));
+            ULONG noBoost = 0; // ProcessPriorityBoost (25): no boost on window focus
+            fn(GetCurrentProcess(), 25, &noBoost, sizeof(noBoost));
         }
     }
     // PEB debugger flags: BeingDebugged (PEB+0x02) and NtGlobalFlag
