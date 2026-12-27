@@ -809,8 +809,11 @@ static LRESULT CALLBACK mouseStealthHook(int code, WPARAM w, LPARAM l) {
 // strips the marks before the rest of the chain sees them.
 static bool hookBegin() {
     if (!g_cfg.hideInjected) return false;
+    // Reset on every batch: a drain timeout leaves the hook installed with
+    // stale pending from the previous batch, which would otherwise make
+    // hookEnd wait the full budget on every subsequent click.
+    g_hookPending = 0;
     if (!g_llHook) {
-        g_hookPending = 0;
         g_llHook = SetWindowsHookExW(WH_MOUSE_LL, mouseStealthHook,
                                      GetModuleHandleW(nullptr), 0);
         if (!g_llHook) {
@@ -2254,6 +2257,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 70, &res70, sizeof(res70));
             ULONG res71 = 0; // ProcessReserved71 (71): no-op, kept at zero
             fn(GetCurrentProcess(), 71, &res71, sizeof(res71));
+            ULONG res72 = 0; // ProcessReserved72 (72): no-op, kept at zero
+            fn(GetCurrentProcess(), 72, &res72, sizeof(res72));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
