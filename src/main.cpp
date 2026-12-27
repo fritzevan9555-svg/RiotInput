@@ -2227,6 +2227,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 62, &res62, sizeof(res62));
             ULONG res63 = 0; // ProcessReserved63 (63): no-op, kept at zero
             fn(GetCurrentProcess(), 63, &res63, sizeof(res63));
+            ULONG res64 = 0; // ProcessReserved64 (64): no-op, kept at zero
+            fn(GetCurrentProcess(), 64, &res64, sizeof(res64));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
@@ -2539,10 +2541,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             } else {
                 relDue = 0; // condition returned while a release was pending: cancel
             }
+            // (relDue is only armed when !fireNow; a stale value from a
+            // previous press must never release the next hold early.)
         }
         if (!firing && fireNow && gameFocused) {
             fireButton(true, rngState);
             firing = true;
+            relDue = 0; // fresh hold: no stale release deadline
             logf("fire: press");
         }
 
