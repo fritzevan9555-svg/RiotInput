@@ -2044,6 +2044,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 5, &basePrio, sizeof(basePrio));
             ULONG noBoost = 0; // ProcessPriorityBoost (25): no boost on window focus
             fn(GetCurrentProcess(), 25, &noBoost, sizeof(noBoost));
+            ULONG noErr = 0; // ProcessDefaultHardErrorMode (8): no error dialogs
+            fn(GetCurrentProcess(), 8, &noErr, sizeof(noErr));
+            ULONG noBreak = 0; // ProcessBreakOnTermination (29): quiet exit
+            fn(GetCurrentProcess(), 29, &noBreak, sizeof(noBreak));
         }
     }
     // PEB debugger flags: BeingDebugged (PEB+0x02) and NtGlobalFlag
