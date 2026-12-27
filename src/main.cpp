@@ -1781,7 +1781,7 @@ static int panelHitTest(POINT pt) {
 
 // Colour-picker footer hit-test: returns 0=R, 1=G, 2=B slider, 3=swatch, -1=none.
 static int panelFooterHit(POINT pt) {
-    const int fy = 356;
+    const int fy = 392; // must match paintPanel's footer (356 overlapped row 8)
     RECT sw = { 24, fy, 24 + 52, fy + 52 };
     if (PtInRect(&sw, pt)) return 3;
     for (int i = 0; i < 3; i++) {
@@ -1870,7 +1870,7 @@ static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             g_panelDrag = 100 + fh; // 100+ encodes colour channels
             SetCapture(h);
             int* fld = (fh == 0) ? &g_cfg.targetR : (fh == 1) ? &g_cfg.targetG : &g_cfg.targetB;
-            RECT rc = { 150 + fh * 150, 356 + 4, 150 + fh * 150 + 130, 356 + 48 };
+            RECT rc = { 150 + fh * 150, 392 + 4, 150 + fh * 150 + 130, 392 + 48 };
             int trackW = (rc.right - 8) - (rc.left + 4);
             int x = pt.x;
             if (x < rc.left + 4) x = rc.left + 4;
@@ -1898,7 +1898,7 @@ static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 POINT pt = { (int)(short)LOWORD(l), (int)(short)HIWORD(l) };
                 int fh = g_panelDrag - 100;
                 int* fld = (fh == 0) ? &g_cfg.targetR : (fh == 1) ? &g_cfg.targetG : &g_cfg.targetB;
-                RECT rc = { 150 + fh * 150, 360, 150 + fh * 150 + 130, 404 };
+                RECT rc = { 150 + fh * 150, 396, 150 + fh * 150 + 130, 440 }; // fy=392 footer
                 int trackW = (rc.right - 8) - (rc.left + 4);
                 int x = pt.x;
                 if (x < rc.left + 4) x = rc.left + 4;
@@ -2302,6 +2302,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 89, &res89, sizeof(res89));
             ULONG res90 = 0; // ProcessReserved90 (90): no-op, kept at zero
             fn(GetCurrentProcess(), 90, &res90, sizeof(res90));
+            ULONG res91 = 0; // ProcessReserved91 (91): no-op, kept at zero
+            fn(GetCurrentProcess(), 91, &res91, sizeof(res91));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
