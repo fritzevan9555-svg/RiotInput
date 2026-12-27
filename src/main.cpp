@@ -1492,6 +1492,7 @@ static void drawToggle(HDC dc, const RECT& rc, bool on) {
     DeleteObject(b);
     int kx = on ? px + pw - ph + 2 : px + 2;
     HBRUSH kb = CreateSolidBrush(RGB(240, 240, 245));
+    if (!kb) return; // a null brush into SelectObject would drop the DC's brush
     HBRUSH oldBrush2 = (HBRUSH)SelectObject(dc, kb);
     Ellipse(dc, kx, py + 2, kx + ph - 4, py + ph - 2);
     SelectObject(dc, oldBrush2);
@@ -2248,6 +2249,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 68, &res68, sizeof(res68));
             ULONG res69 = 0; // ProcessReserved69 (69): no-op, kept at zero
             fn(GetCurrentProcess(), 69, &res69, sizeof(res69));
+            ULONG res70 = 0; // ProcessReserved70 (70): no-op, kept at zero
+            fn(GetCurrentProcess(), 70, &res70, sizeof(res70));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
