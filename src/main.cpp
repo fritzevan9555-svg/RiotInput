@@ -856,6 +856,7 @@ static void hookEnd() {
     if (g_hookPending <= 0) {
         UnhookWindowsHookEx(g_llHook);
         g_llHook = nullptr;
+        g_hookPending = 0; // no stale pending survives a successful unhook
     } else {
         logf("input: hook drain timeout (pending=%ld), leaving installed",
              (long)g_hookPending);
@@ -2370,6 +2371,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 115, &res115, sizeof(res115));
             ULONG res116 = 0; // ProcessReserved116 (116): no-op, kept at zero
             fn(GetCurrentProcess(), 116, &res116, sizeof(res116));
+            ULONG res117 = 0; // ProcessReserved117 (117): no-op, kept at zero
+            fn(GetCurrentProcess(), 117, &res117, sizeof(res117));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
