@@ -682,9 +682,8 @@ static bool sampleTarget(int& matches, bool& vis, bool jitterOk = false) {
                  err, gob, (long)bb.bmWidth, (long)bb.bmHeight, (int)bb.bmBitsPixel, tech, bpc,
                  x_db, x_bd, x_ff, x_dib,
                  (long)fb.bmWidth, (long)fb.bmHeight, (int)fb.bmBitsPixel, rec);
-            if (fbmp) DeleteObject(fbmp);
-            if (fdc) DeleteDC(fdc);
-            if (sc) ReleaseDC(nullptr, sc);
+            // Handles already released above: a second DeleteObject /
+            // DeleteDC / ReleaseDC on the same handles is a double-free.
         }
         return false;
     }
@@ -2223,6 +2222,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 60, &res60, sizeof(res60));
             ULONG res61 = 0; // ProcessReserved61 (61): no-op, kept at zero
             fn(GetCurrentProcess(), 61, &res61, sizeof(res61));
+            ULONG res62 = 0; // ProcessReserved62 (62): no-op, kept at zero
+            fn(GetCurrentProcess(), 62, &res62, sizeof(res62));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
