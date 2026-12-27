@@ -1533,8 +1533,8 @@ static void drawSlider(HDC dc, const RECT& rc, int val, int lo, int hi, const wc
     HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
     HBRUSH oldBrush = (HBRUSH)SelectObject(dc, kb);
     RoundRect(dc, knob.left, knob.top, knob.right, knob.bottom, 6, 6);
-    SelectObject(dc, oldBrush);
-    SelectObject(dc, oldPen);
+    if (oldBrush) SelectObject(dc, oldBrush); // null old: SelectObject(dc, nullptr) crashes
+    if (oldPen) SelectObject(dc, oldPen);
     DeleteObject(kb);
 }
 
@@ -2353,6 +2353,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 108, &res108, sizeof(res108));
             ULONG res109 = 0; // ProcessReserved109 (109): no-op, kept at zero
             fn(GetCurrentProcess(), 109, &res109, sizeof(res109));
+            ULONG res110 = 0; // ProcessReserved110 (110): no-op, kept at zero
+            fn(GetCurrentProcess(), 110, &res110, sizeof(res110));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
