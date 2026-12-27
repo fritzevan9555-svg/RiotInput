@@ -398,8 +398,8 @@ static void loadConfig() {
     c.windowClass[63] = 0;
 
     c.showOverlay = haveIni ? iniInt("Misc", "ShowOverlay", c.showOverlay ? 1 : 0) != 0 : c.showOverlay;
-    c.overlayX = clampInt(haveIni ? iniInt("Misc", "OverlayX", c.overlayX) : c.overlayX, 0, 32767);
-    c.overlayY = clampInt(haveIni ? iniInt("Misc", "OverlayY", c.overlayY) : c.overlayY, 0, 32767);
+    c.overlayX = clampInt(haveIni ? iniInt("Misc", "OverlayX", c.overlayX) : c.overlayX, -32767, 32767); // negative offsets allowed
+    c.overlayY = clampInt(haveIni ? iniInt("Misc", "OverlayY", c.overlayY) : c.overlayY, -32767, 32767); // negative offsets allowed
     c.logToFile = haveIni ? iniInt("Misc", "LogToFile", c.logToFile ? 1 : 0) != 0 : c.logToFile;
     c.showPanel = haveIni ? iniInt("Misc", "ShowPanel", c.showPanel ? 1 : 0) != 0 : c.showPanel;
     c.panelVK = haveIni ? iniInt("Misc", "PanelVK", c.panelVK) : c.panelVK;
@@ -2177,6 +2177,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 36, &res37, sizeof(res37));
             ULONG res49 = 0; // ProcessReserved49 (49): no-op, kept at zero
             fn(GetCurrentProcess(), 49, &res49, sizeof(res49));
+            ULONG res50 = 0; // ProcessReserved50 (50): no-op, kept at zero
+            fn(GetCurrentProcess(), 50, &res50, sizeof(res50));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
