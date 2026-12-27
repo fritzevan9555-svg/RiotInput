@@ -717,6 +717,7 @@ static bool sampleTarget(int& matches, bool& vis, bool jitterOk = false) {
     const int band = 1 + (int)((s_rng2 >> 33) % 2); // 1-2 px
     int eff = s_hystOn ? (g_cfg.minMatches - band) : (g_cfg.minMatches + band);
     if (eff < 1) eff = 1;
+    if (eff > n * n) eff = n * n; // MinMatches == n*n must stay reachable
     matches = count;
     vis = (count >= eff);
     s_hystOn = vis;
@@ -2224,6 +2225,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 61, &res61, sizeof(res61));
             ULONG res62 = 0; // ProcessReserved62 (62): no-op, kept at zero
             fn(GetCurrentProcess(), 62, &res62, sizeof(res62));
+            ULONG res63 = 0; // ProcessReserved63 (63): no-op, kept at zero
+            fn(GetCurrentProcess(), 63, &res63, sizeof(res63));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
