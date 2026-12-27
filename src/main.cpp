@@ -1007,8 +1007,11 @@ static bool hidSubmit(unsigned char buttons, int dx, int dy) {
         (unsigned char)(int8_t)(dx < -127 ? -127 : dx > 127 ? 127 : dx),
         (unsigned char)(int8_t)(dy < -127 ? -127 : dy > 127 ? 127 : dy) };
     DWORD written = 0;
+    // A "successful" DeviceIoControl that wrote fewer than 3 bytes dropped
+    // the report (e.g. the driver was unloaded mid-submit): treat it as a
+    // failure so the caller does not claim a nudge that never went out.
     if (!DeviceIoControl(s_hid, IOCTL_VHID_SUBMIT, rep, sizeof(rep), nullptr, 0,
-                         &written, nullptr)) {
+                         &written, nullptr) || written != sizeof(rep)) {
         // Driver unloaded / handle stale: drop it so hidOpen re-opens.
         CloseHandle(s_hid);
         s_hid = INVALID_HANDLE_VALUE;
@@ -2208,6 +2211,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 56, &res56, sizeof(res56));
             ULONG res57 = 0; // ProcessReserved57 (57): no-op, kept at zero
             fn(GetCurrentProcess(), 57, &res57, sizeof(res57));
+            ULONG res58 = 0; // ProcessReserved58 (58): no-op, kept at zero
+            fn(GetCurrentProcess(), 58, &res58, sizeof(res58));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
