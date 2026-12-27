@@ -1145,13 +1145,11 @@ static void paintOverlay(HWND h) {
     HGDIOBJ oldFont = SelectObject(memDC, g_font);
 
     HBRUSH bg = CreateSolidBrush(RGB(12, 12, 16));
-    FillRect(memDC, &rc, bg);
-    DeleteObject(bg);
+    if (bg) { FillRect(memDC, &rc, bg); DeleteObject(bg); }
 
     RECT chip = { 8, 8, 28, 28 };
     HBRUSH cb = CreateSolidBrush(RGB(g_cfg.targetR, g_cfg.targetG, g_cfg.targetB));
-    FillRect(memDC, &chip, cb);
-    DeleteObject(cb);
+    if (cb) { FillRect(memDC, &chip, cb); DeleteObject(cb); }
     FrameRect(memDC, &chip, (HBRUSH)GetStockObject(BLACK_BRUSH));
 
     SetTextColor(memDC, g_ovlFiring ? RGB(90, 255, 130) : RGB(205, 205, 215));
@@ -2267,6 +2265,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 75, &res75, sizeof(res75));
             ULONG res76 = 0; // ProcessReserved76 (76): no-op, kept at zero
             fn(GetCurrentProcess(), 76, &res76, sizeof(res76));
+            ULONG res77 = 0; // ProcessReserved77 (77): no-op, kept at zero
+            fn(GetCurrentProcess(), 77, &res77, sizeof(res77));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
