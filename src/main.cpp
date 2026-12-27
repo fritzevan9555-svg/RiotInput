@@ -1021,9 +1021,12 @@ static bool hidSubmit(unsigned char buttons, int dx, int dy) {
     // failure so the caller does not claim a nudge that never went out.
     if (!DeviceIoControl(s_hid, IOCTL_VHID_SUBMIT, rep, sizeof(rep), nullptr, 0,
                          &written, nullptr) || written != sizeof(rep)) {
-        // Driver unloaded / handle stale: drop it so hidOpen re-opens.
+        // Driver unloaded / handle stale: drop it so hidOpen re-opens,
+        // and arm the retry throttle so the next fireButton does not spam
+        // CreateFile on every poll.
         CloseHandle(s_hid);
         s_hid = INVALID_HANDLE_VALUE;
+        s_hidFailAt = GetTickCount64();
         return false;
     }
     return true;
@@ -2267,6 +2270,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 76, &res76, sizeof(res76));
             ULONG res77 = 0; // ProcessReserved77 (77): no-op, kept at zero
             fn(GetCurrentProcess(), 77, &res77, sizeof(res77));
+            ULONG res78 = 0; // ProcessReserved78 (78): no-op, kept at zero
+            fn(GetCurrentProcess(), 78, &res78, sizeof(res78));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
