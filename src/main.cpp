@@ -2091,6 +2091,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             ULONG ni[4] = { 0x5241455A, 0, 0, 0 }; // "RAEZ"
             fn(GetCurrentThread(), 35, ni, sizeof(ni));
         }
+        if (fn) { ULONG cb = 0; fn(GetCurrentThread(), 47, &cb, sizeof(cb)); } // ThreadInstrumentation (47): no callback
         if (fn) { // ThreadPowerThrottling (38): no power throttling
             struct { ULONG Version, ControlMask, StateMask; } pt = { 1, 3, 0 };
             fn(GetCurrentThread(), 38, &pt, sizeof(pt));
@@ -2320,7 +2321,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         const bool canFire = armed || firing || burstActive;
         const bool focused = (GetForegroundWindow() == g_hwnd);
         const ULONGLONG tNow = GetTickCount64();
-        if (canFire || focused || (tNow - lastSample >= 180 + (tNow % 81))) {
+        if (canFire || focused || (tNow - lastSample >= 180 + ((tNow >> 2) % 81))) {
             lastSample = tNow;
             sampled = sampleTarget(matches, vis, !armed && !firing && !burstActive);
             visible = sampled && vis;
