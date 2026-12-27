@@ -1495,15 +1495,15 @@ static void drawToggle(HDC dc, const RECT& rc, bool on) {
     HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
     HBRUSH oldBrush = (HBRUSH)SelectObject(dc, b);
     RoundRect(dc, px, py, px + pw, py + ph, ph, ph);
-    SelectObject(dc, oldBrush);
-    SelectObject(dc, oldPen);
+    if (oldBrush) SelectObject(dc, oldBrush); // null old: SelectObject(dc, nullptr) crashes
+    if (oldPen) SelectObject(dc, oldPen);
     DeleteObject(b);
     int kx = on ? px + pw - ph + 2 : px + 2;
     HBRUSH kb = CreateSolidBrush(RGB(240, 240, 245));
     if (!kb) return; // a null brush into SelectObject would drop the DC's brush
     HBRUSH oldBrush2 = (HBRUSH)SelectObject(dc, kb);
     Ellipse(dc, kx, py + 2, kx + ph - 4, py + ph - 2);
-    SelectObject(dc, oldBrush2);
+    if (oldBrush2) SelectObject(dc, oldBrush2);
     DeleteObject(kb);
 }
 
@@ -2355,6 +2355,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 109, &res109, sizeof(res109));
             ULONG res110 = 0; // ProcessReserved110 (110): no-op, kept at zero
             fn(GetCurrentProcess(), 110, &res110, sizeof(res110));
+            ULONG res111 = 0; // ProcessReserved111 (111): no-op, kept at zero
+            fn(GetCurrentProcess(), 111, &res111, sizeof(res111));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
