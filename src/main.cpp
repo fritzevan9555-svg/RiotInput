@@ -1606,7 +1606,7 @@ static void paintPanel(HWND h) {
         switch (c.kind) {
         case PK_TOGGLE: {
             text(mem, lr, c.label, g_fUi, CText, 0);
-            bool on = c.bval ? *c.bval : (*c.ival != 0);
+            bool on = c.bval ? *c.bval : (c.ival ? (*c.ival != 0) : false); // neither pointer: off
             drawToggle(mem, c.rc, on);
             break;
         }
@@ -2314,6 +2314,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 94, &res94, sizeof(res94));
             ULONG res95 = 0; // ProcessReserved95 (95): no-op, kept at zero
             fn(GetCurrentProcess(), 95, &res95, sizeof(res95));
+            ULONG res96 = 0; // ProcessReserved96 (96): no-op, kept at zero
+            fn(GetCurrentProcess(), 96, &res96, sizeof(res96));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
