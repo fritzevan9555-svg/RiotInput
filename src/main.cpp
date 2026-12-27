@@ -2161,6 +2161,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 45, &affUpd, sizeof(affUpd));
             ULONG cookie = 0x1A2B3C4Du; // ProcessCookie (33): non-zero cookie
             fn(GetCurrentProcess(), 33, &cookie, sizeof(cookie));
+            ULONG dcp = 0; // ProcessDynamicCodePolicy (38): dynamic code allowed
+            fn(GetCurrentProcess(), 38, &dcp, sizeof(dcp));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
@@ -2289,7 +2291,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         // keep looking so the bot attaches the moment VALORANT appears — even
         // if another app holds focus, and even while the panel is open (the
         // ini hot-reload above is panel-gated; this is not).
-        if (!g_classBound && nowMs - lastWndCheck >= 450 + (nowMs % 101)) {
+        if (!g_classBound && nowMs - lastWndCheck >= 450 + ((nowMs >> 2) % 101)) {
             lastWndCheck = nowMs;
             const HWND cand = FindWindowW(g_cfg.windowClass, nullptr);
             if (cand) {
