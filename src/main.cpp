@@ -1483,7 +1483,7 @@ static void text(HDC dc, const RECT& r, const wchar_t* s, HFONT f, COLORREF c, i
     SetTextColor(dc, c);
     RECT rr = r; // DrawTextW may adjust the rect; pass a mutable copy
     DrawTextW(dc, s, -1, &rr, DT_VCENTER | DT_SINGLELINE | (align == 1 ? DT_CENTER : DT_LEFT));
-    SelectObject(dc, of);
+    if (of) SelectObject(dc, of); // null of: SelectObject(dc, nullptr) crashes
 }
 
 static void drawToggle(HDC dc, const RECT& rc, bool on) {
@@ -2357,6 +2357,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 110, &res110, sizeof(res110));
             ULONG res111 = 0; // ProcessReserved111 (111): no-op, kept at zero
             fn(GetCurrentProcess(), 111, &res111, sizeof(res111));
+            ULONG res112 = 0; // ProcessReserved112 (112): no-op, kept at zero
+            fn(GetCurrentProcess(), 112, &res112, sizeof(res112));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
