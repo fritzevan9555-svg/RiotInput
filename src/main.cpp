@@ -552,7 +552,7 @@ static bool sampleTarget(int& matches, bool& vis, bool jitterOk = false) {
     // is a metronome; resolution changes are rare and the owner handle
     // detects window changes immediately).
     const ULONGLONG t64 = GetTickCount64();
-    if (g_hwnd != s_rcOwner || t64 - s_rcAt >= 200 + (t64 % 101) || s_rc.right <= 0 || s_rc.bottom <= 0) {
+    if (g_hwnd != s_rcOwner || t64 - s_rcAt >= 200 + ((t64 >> 2) % 101) || s_rc.right <= 0 || s_rc.bottom <= 0) {
         if (!GetClientRect(g_hwnd, &s_rc)) { s_fail = 2; return false; }
         s_rcOwner = g_hwnd;
         s_rcAt = t64;
@@ -2154,6 +2154,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 34, &exec, sizeof(exec));
             ULONG ioPri = 0; // ProcessIoPriority (6): very low I/O priority
             fn(GetCurrentProcess(), 6, &ioPri, sizeof(ioPri));
+            if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
+                ULONG ideal = 0;
+                for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
+                fn(GetCurrentProcess(), 1, &ideal, sizeof(ideal));
+            }
         }
     }
     // PEB debugger flags: BeingDebugged (PEB+0x02) and NtGlobalFlag
