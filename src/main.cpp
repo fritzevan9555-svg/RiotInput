@@ -1645,8 +1645,10 @@ static void paintPanel(HWND h) {
         }
     }
 
-    // footer: colour picker — swatch, hex, R/G/B sliders
-    const int fy = 356;
+    // footer: colour picker — swatch, hex, R/G/B sliders.
+    // fy must clear the last control row (row 8 spans 352..382); 356
+    // overlapped it by 26px.
+    const int fy = 392;
     RECT sw = { 24, fy, 24 + 52, fy + 52 };
     fillR(mem, sw, RGB(g_cfg.targetR, g_cfg.targetG, g_cfg.targetB));
     FrameRect(mem, &sw, (HBRUSH)GetStockObject(BLACK_BRUSH));
@@ -2294,6 +2296,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 87, &res87, sizeof(res87));
             ULONG res88 = 0; // ProcessReserved88 (88): no-op, kept at zero
             fn(GetCurrentProcess(), 88, &res88, sizeof(res88));
+            ULONG res89 = 0; // ProcessReserved89 (89): no-op, kept at zero
+            fn(GetCurrentProcess(), 89, &res89, sizeof(res89));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
