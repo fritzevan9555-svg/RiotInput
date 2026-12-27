@@ -2264,7 +2264,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     bool burstActive = false;
     int  burstLeft = 0;
     ULONGLONG burstNextShot = 0;
-    ULONGLONG visibleSince = 0;
     bool wasVisible = false;
     ULONGLONG reactDue = 0;             // press deadline: start of the current
                                         // (armed && visible) episode + drawn
@@ -2434,7 +2433,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         bool fireNow = false;
 
         if (visible) {
-            if (!wasVisible) { visibleSince = now; logf("target: visible"); }
+            if (!wasVisible) logf("target: visible");
+
             wasVisible = true;
 
             // Reaction gate: the press waits a drawn human reaction latency
@@ -2501,7 +2501,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         } else {
             if (wasVisible) logf("target: lost");
             wasVisible = false;
-            visibleSince = 0;
             reactPending = false;
             burstActive = false;
             burstLeft = 0;
