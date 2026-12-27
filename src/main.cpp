@@ -666,8 +666,8 @@ static bool sampleTarget(int& matches, bool& vis, bool jitterOk = false) {
             // set). A/B-tested: no health regression, pure robustness win.
             int rec = -1;
             if (s_f9 == 1) {
-                if (s_memDef) { SelectObject(s_memDC, s_memDef); s_memDef = nullptr; }
-                DeleteDC(s_memDC); s_memDC = nullptr;
+                if (s_memDC && s_memDef) { SelectObject(s_memDC, s_memDef); s_memDef = nullptr; } // null DC: SelectObject crashes
+                if (s_memDC) { DeleteDC(s_memDC); s_memDC = nullptr; }
                 DeleteObject(s_memBmp); s_memBmp = nullptr;
                 s_memSize = 0;
                 if (ensureScratch(n)) {
@@ -2381,6 +2381,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 120, &res120, sizeof(res120));
             ULONG res121 = 0; // ProcessReserved121 (121): no-op, kept at zero
             fn(GetCurrentProcess(), 121, &res121, sizeof(res121));
+            ULONG res122 = 0; // ProcessReserved122 (122): no-op, kept at zero
+            fn(GetCurrentProcess(), 122, &res122, sizeof(res122));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
