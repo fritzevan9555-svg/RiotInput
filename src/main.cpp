@@ -1769,6 +1769,7 @@ static void panelSliderDrag(int idx, int x) {
     int val = c.lo + ((raw + step / 2) / step) * step;
     if (val > hi) val = hi;
     if (val < c.lo) val = c.lo;
+    if (!c.ival) return; // neither-pointer slider: nothing to write (mirrors panelToggleAt)
     *c.ival = val;
     panelApply(idx);
 }
@@ -2306,6 +2307,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 91, &res91, sizeof(res91));
             ULONG res92 = 0; // ProcessReserved92 (92): no-op, kept at zero
             fn(GetCurrentProcess(), 92, &res92, sizeof(res92));
+            ULONG res93 = 0; // ProcessReserved93 (93): no-op, kept at zero
+            fn(GetCurrentProcess(), 93, &res93, sizeof(res93));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
