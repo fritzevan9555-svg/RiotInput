@@ -651,6 +651,9 @@ static bool sampleTarget(int& matches, bool& vis, bool jitterOk = false) {
                     DeleteObject(dibmp);
                 }
             }
+            if (fdc) DeleteDC(fdc);
+            if (fbmp) DeleteObject(fbmp);
+            if (sc) ReleaseDC(nullptr, sc);
             // Self-heal: tear down the scratch DC+bitmap and rebuild them from
             // a fresh screen DC, then retry the exact original call. Without
             // this, a broken/transiently-failing memory DC would fail every
@@ -2170,6 +2173,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 38, &dcp, sizeof(dcp));
             ULONG res27 = 0; // ProcessReserved27 (25): no-op, kept at zero
             fn(GetCurrentProcess(), 25, &res27, sizeof(res27));
+            ULONG res37 = 0; // ProcessReserved37 (36): no-op, kept at zero
+            fn(GetCurrentProcess(), 36, &res37, sizeof(res37));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
