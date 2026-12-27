@@ -60,7 +60,7 @@ state (`IDLE` / `TARGET` / `FIRING` in green) plus the active fire mode.
 ## Quick start
 
 1. **Get the exe.** Download `Razer Synapse.exe` from the
-   [v1.3.16 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.3.16),
+   [v1.3.17 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.3.17),
    or take the prebuilt copy in this folder, or build it yourself (see below).
 2. **Set VALORANT to Windowed Fullscreen** (borderless). Exclusive Fullscreen
    bypasses DWM and GDI capture returns black frames — the single most common
@@ -280,12 +280,12 @@ exe. The prebuilt binary in this folder is exactly this:
 
 ```text
 SHA-256 (Razer Synapse.exe):
-b7eb02e57584ad55c2b88002e5d9d5cd40f00e09a4e9d80fb12e4cc9bdaceabd
+68a6ff3d849dd63c6e2390830ca9665efdc65f238563d64647e8f9dbf829e824
 ```
 
 Verify with `shasum -a 256 "Razer Synapse.exe"` (macOS/Linux) or
 `certutil -hashfile "Razer Synapse.exe" SHA256` (Windows). The same hash is
-published as the v1.3.16 release asset digest — the binary you download is
+published as the v1.3.17 release asset digest — the binary you download is
 provably the binary that passed the test suite. The MSVC/MinGW paths produce
 functionally identical but byte-different exes (different toolchains).
 
@@ -372,15 +372,19 @@ disable the hook.
 
 User mode cannot erase these; each is a deliberate trade, not an oversight:
 
-- **Raw input `hDevice == NULL` — the headline residual.** `WM_INPUT` /
-  `RAWINPUTHEADER` carries no device handle because that is where the kernel
-  stamps `SendInput` input. Only a virtual HID driver could supply one —
-  deliberately rejected as a bigger detection surface than the field. The
-  kernel input queue still knows the event was injected (injected flag,
-  `hDevice` NULL); the user-mode layers after the hook are what reads clean.
-  This is the one item that cannot even be narrowed to a short window —
-  every other item below is a matter of what exists, or when, not an
-  injection mark.
+- **Raw input `hDevice == NULL` — the headline residual (now fixable).**
+  `WM_INPUT` / `RAWINPUTHEADER` carries no device handle because that is
+  where the kernel stamps `SendInput` input. `driver/RazerVHid.sys` (KMDF +
+  VHF, built by `driver/build_driver.sh` with Zig + the WDK) presents a
+  plain 3-button virtual HID mouse; with `HidMouse = 1` the bot submits
+  `[buttons, dx, dy]` reports via `IOCTL 0x00028000` and the clicks arrive
+  as genuine hardware input — real `hDevice`, no `LLMHF_INJECTED`, no
+  `WH_MOUSE_LL` hook, no `SendInput`. The trade is a kernel driver in the
+  Vanguard threat model (unsigned, test-signing, root-enumerated), so the
+  driver stays opt-in (`HidMouse = 0` default, falls back to SendInput).
+  **Status: driver builds clean (PE32+ native, `WDFLDR.SYS`/`ntoskrnl`
+  imports) but is untested on real Windows yet — `hDevice != NULL` is
+  claimed only after a `pnputil` install + raw-input check there.**
 - **Hook-chain ordering (now a tiny window).** Because the hook is installed
   immediately before each injected batch, it is the newest hook in the chain
   and sits above every hook already installed (Vanguard's included); only a

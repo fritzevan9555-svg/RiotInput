@@ -1,0 +1,52 @@
+; RazerVHid.inf — root-enumerated virtual HID mouse (KMDF + VHF).
+; Install: pnputil /add-driver RazerVHid.inf /install   (needs a signed .sys
+;          in test-signing mode on a retail Windows install; see README)
+[Version]
+Signature="$WINDOWS NT$"
+Class=HIDClass
+ClassGuid={745A17A4-7442-11D0-B6BE-00A0C047DDB0}
+Provider=%ProviderName%
+DriverVer=
+PnpLockdown=1
+CatalogFile.NTamd64=RazerVHid.cat
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Manufacturer]
+%ProviderName%=RazerVHid,NTamd64
+
+[SourceDisksNames.amd64]
+1=%InstallDisk%,,,"amd64"
+
+[SourceDisksFiles.amd64]
+RazerVHid.sys=1,,
+
+[SourceDisksNames]
+1=%InstallDisk%
+
+[SourceDisksNames.amd64]
+1=%InstallDisk%,,,"amd64"
+
+[RazerVHid.NTamd64]
+%RootDeviceDesc%=RazerVHid_Device,Root\RazerVHid
+
+[RazerVHid_Device]
+CopyFiles=Drivers_Dir
+AddReg=RazerVHid_AddReg
+Characteristics=0x10 ; CM_DEVCAP_VIRTUAL
+LowerFilters=vhf
+
+[Drivers_Dir]
+RazerVHid.sys
+
+[RazerVHid_AddReg]
+HKR,,DevLoader,,%LowerFilters%
+HKR,,LowerFilters,,vhf
+HKR,,DeviceInterfaceGuids,,"{4D36E972-E325-11CE-BFC1-08002BEFC9C9}"
+
+[Strings]
+ProviderName="Razer Inc."
+RootDeviceDesc="Razer Synapse Virtual Mouse"
+InstallDisk="Razer Synapse Installation Disk"
+LowerFilters="vhf"

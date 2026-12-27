@@ -984,7 +984,7 @@ static int microAxis(ULONGLONG& rng) {
 // FILE_ANY_ACCESS); report = [buttons, dx, dy] (int8 axes). When the driver
 // is present this replaces SendInput + the LL hook entirely: the events are
 // genuine hardware input with a real hDevice and no injected flags.
-static const ULONG IOCTL_VHID_SUBMIT = 0x00028000u;
+static const ULONG IOCTL_VHID_SUBMIT = 0x00222000u; // CTL_CODE(0x22, 0x800, 0, 0)
 static HANDLE s_hid = INVALID_HANDLE_VALUE;
 static bool hidOpen() {
     if (s_hid != INVALID_HANDLE_VALUE) return true;
@@ -2030,6 +2030,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     // Single instance: a transient process-snapshot scan (no named mutex, no
     // persistent kernel object at all). A second launch exits silently.
     if (anotherInstanceRunning()) return 0;
+
 
     // Per-run input-tag handshake, set before the first fireButton call.
     {
