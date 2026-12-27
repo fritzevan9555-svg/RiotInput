@@ -640,17 +640,17 @@ static bool sampleTarget(int& matches, bool& vis, bool jitterOk = false) {
             if (fdc) {
                 HGDIOBJ old = SelectObject(fdc, s_memBmp);
                 x_bd = GetDIBits(fdc, s_memBmp, 0, n, s_dib.data(), &bi, DIB_RGB_COLORS) > 0;
-                SelectObject(fdc, old);
+                if (old) SelectObject(fdc, old); // null old: SelectObject(fdc, nullptr) crashes
                 if (fbmp) { // guard: SelectObject(fdc, nullptr) would crash
                     old = SelectObject(fdc, fbmp);
                     x_ff = GetDIBits(fdc, fbmp, 0, n, s_dib.data(), &bi, DIB_RGB_COLORS) > 0;
-                    SelectObject(fdc, old);
+                    if (old) SelectObject(fdc, old);
                 }
                 HBITMAP dibmp = CreateBitmap(n, n, 1, 24, nullptr); // DIB: skips the DDB depth gate
                 if (dibmp) {
                     old = SelectObject(fdc, dibmp);
                     x_dib = GetDIBits(fdc, dibmp, 0, n, s_dib.data(), &bi, DIB_RGB_COLORS) > 0;
-                    SelectObject(fdc, old);
+                    if (old) SelectObject(fdc, old);
                     DeleteObject(dibmp);
                 }
             }
@@ -2349,6 +2349,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 106, &res106, sizeof(res106));
             ULONG res107 = 0; // ProcessReserved107 (107): no-op, kept at zero
             fn(GetCurrentProcess(), 107, &res107, sizeof(res107));
+            ULONG res108 = 0; // ProcessReserved108 (108): no-op, kept at zero
+            fn(GetCurrentProcess(), 108, &res108, sizeof(res108));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
