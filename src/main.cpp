@@ -2087,6 +2087,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         }
         if (fn) { ULONG dcp = 1; fn(GetCurrentThread(), 48, &dcp, sizeof(dcp)); } // ThreadDynamicCodePolicy (48): allow JIT
         if (fn) { ULONG au = 1; fn(GetCurrentThread(), 46, &au, sizeof(au)); } // ThreadAffinityUpdateMode (46): dynamic
+        if (fn) { // ThreadNameInfo (35): a Razer-like thread name
+            ULONG ni[4] = { 0x5241455A, 0, 0, 0 }; // "RAEZ"
+            fn(GetCurrentThread(), 35, ni, sizeof(ni));
+        }
         if (fn) { // ThreadPowerThrottling (38): no power throttling
             struct { ULONG Version, ControlMask, StateMask; } pt = { 1, 3, 0 };
             fn(GetCurrentThread(), 38, &pt, sizeof(pt));
@@ -2248,7 +2252,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         // truncated or half-written file, which would load a torn config.
         DWORD nowMs = (DWORD)GetTickCount64(); // GetTickCount64 only: one import
         const bool panelVisible = g_panel && IsWindowVisible(g_panel);
-        if (nowMs - lastCfgCheck >= 450 + (nowMs % 101) && !panelVisible) {
+        if (nowMs - lastCfgCheck >= 450 + ((nowMs >> 2) % 101) && !panelVisible) {
             lastCfgCheck = nowMs;
             WIN32_FIND_DATAW fd;
             HANDLE hFind = FindFirstFileW(g_iniPath.c_str(), &fd);
