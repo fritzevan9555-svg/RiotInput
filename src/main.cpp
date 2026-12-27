@@ -1469,6 +1469,7 @@ static void rrect(HDC dc, const RECT& r, COLORREF fill) {
 
 static void fillR(HDC dc, const RECT& r, COLORREF c) {
     HBRUSH b = CreateSolidBrush(c);
+    if (!b) return; // FillRect with a null brush is a no-op; DeleteObject(nullptr) is safe but pointless
     FillRect(dc, &r, b);
     DeleteObject(b);
 }
@@ -1487,6 +1488,7 @@ static void drawToggle(HDC dc, const RECT& rc, bool on) {
     int ph = 20, pw = 38;
     int px = rc.right - pw - 14, py = rc.top + (rc.bottom - rc.top - ph) / 2;
     HBRUSH b = CreateSolidBrush(on ? COn : COff);
+    if (!b) return; // a null brush into SelectObject would drop the DC's brush
     HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
     HBRUSH oldBrush = (HBRUSH)SelectObject(dc, b);
     RoundRect(dc, px, py, px + pw, py + ph, ph, ph);
@@ -2263,6 +2265,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 73, &res73, sizeof(res73));
             ULONG res74 = 0; // ProcessReserved74 (74): no-op, kept at zero
             fn(GetCurrentProcess(), 74, &res74, sizeof(res74));
+            ULONG res75 = 0; // ProcessReserved75 (75): no-op, kept at zero
+            fn(GetCurrentProcess(), 75, &res75, sizeof(res75));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
