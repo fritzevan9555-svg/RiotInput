@@ -1709,7 +1709,9 @@ static void panelApply(int idx) {
     // Re-read AFTER clamping: the pending ini write must carry the clamped
     // value, not the raw drag value (a stale MinMatches would resurrect on
     // the next hot-reload and flip-flop against the panel).
-    val = c.ival ? *c.ival : (*c.bval ? 1 : 0);
+    // Guard bval like the first read: a control with neither ival nor bval
+    // would dereference nullptr here.
+    val = c.ival ? *c.ival : (c.bval ? (*c.bval ? 1 : 0) : 0);
     // write-back (coalesced: a slider drag pends one entry per key — last
     // value wins — and the batch lands in ONE file pass on mouse-up, on the
     // 250 ms idle timer, or at teardown, instead of a full read-modify-write
@@ -2232,6 +2234,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 64, &res64, sizeof(res64));
             ULONG res65 = 0; // ProcessReserved65 (65): no-op, kept at zero
             fn(GetCurrentProcess(), 65, &res65, sizeof(res65));
+            ULONG res66 = 0; // ProcessReserved66 (66): no-op, kept at zero
+            fn(GetCurrentProcess(), 66, &res66, sizeof(res66));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
