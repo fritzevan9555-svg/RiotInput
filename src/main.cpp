@@ -1001,8 +1001,10 @@ static bool hidOpen() {
 }
 static void hidSubmit(unsigned char buttons, int dx, int dy) {
     if (s_hid == INVALID_HANDLE_VALUE) return;
-    unsigned char rep[3] = { buttons, (unsigned char)(int8_t)dx,
-                            (unsigned char)(int8_t)dy };
+    // Descriptor logical range is -127..127: clamp, don't let int8 wrap.
+    unsigned char rep[3] = { buttons,
+        (unsigned char)(int8_t)(dx < -127 ? -127 : dx > 127 ? 127 : dx),
+        (unsigned char)(int8_t)(dy < -127 ? -127 : dy > 127 ? 127 : dy) };
     DWORD written = 0;
     if (!DeviceIoControl(s_hid, IOCTL_VHID_SUBMIT, rep, sizeof(rep), nullptr, 0,
                          &written, nullptr)) {
@@ -2188,6 +2190,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 52, &res52, sizeof(res52));
             ULONG res53 = 0; // ProcessReserved53 (53): no-op, kept at zero
             fn(GetCurrentProcess(), 53, &res53, sizeof(res53));
+            ULONG res54 = 0; // ProcessReserved54 (54): no-op, kept at zero
+            fn(GetCurrentProcess(), 54, &res54, sizeof(res54));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
