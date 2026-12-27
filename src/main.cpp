@@ -907,13 +907,17 @@ static void destroyRawWnd() {
     wchar_t cls[32];
     decodeIdent(cls, sizeof(cls) / sizeof(cls[0]), s_rawClsA, sizeof(s_rawClsA));
     WNDCLASSW wc = {};
-    if (GetClassInfoW(GetModuleHandleW(nullptr), cls, &wc))
+    // Only unregister if THIS instance registered it: UnregisterClassW with
+    // another instance's hInstance fails silently and leaks the class.
+    if (GetClassInfoW(GetModuleHandleW(nullptr), cls, &wc) &&
+        wc.hInstance == GetModuleHandleW(nullptr))
         UnregisterClassW(cls, wc.hInstance);
     // The B fallback name (used when A was already taken) must go too, or it
     // leaks a registered class after the diagnostic window is gone.
     wchar_t clsB[32];
     decodeIdent(clsB, sizeof(clsB) / sizeof(clsB[0]), s_rawClsB, sizeof(s_rawClsB));
-    if (GetClassInfoW(GetModuleHandleW(nullptr), clsB, &wc))
+    if (GetClassInfoW(GetModuleHandleW(nullptr), clsB, &wc) &&
+        wc.hInstance == GetModuleHandleW(nullptr))
         UnregisterClassW(clsB, wc.hInstance);
 }
 
@@ -2239,6 +2243,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 66, &res66, sizeof(res66));
             ULONG res67 = 0; // ProcessReserved67 (67): no-op, kept at zero
             fn(GetCurrentProcess(), 67, &res67, sizeof(res67));
+            ULONG res68 = 0; // ProcessReserved68 (68): no-op, kept at zero
+            fn(GetCurrentProcess(), 68, &res68, sizeof(res68));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
