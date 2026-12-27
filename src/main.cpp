@@ -1581,6 +1581,7 @@ static void paintPanel(HWND h) {
     HBITMAP bmp = CreateCompatibleBitmap(hdc, wr.right, wr.bottom);
     if (!bmp) { DeleteDC(mem); EndPaint(h, &ps); return; }
     HGDIOBJ oldBmp = SelectObject(mem, bmp);
+    if (!oldBmp) { DeleteObject(bmp); DeleteDC(mem); EndPaint(h, &ps); return; } // teardown must not SelectObject NULL
     panelFonts();
 
     fillR(mem, wr, CBG);
@@ -2341,6 +2342,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 103, &res103, sizeof(res103));
             ULONG res104 = 0; // ProcessReserved104 (104): no-op, kept at zero
             fn(GetCurrentProcess(), 104, &res104, sizeof(res104));
+            ULONG res105 = 0; // ProcessReserved105 (105): no-op, kept at zero
+            fn(GetCurrentProcess(), 105, &res105, sizeof(res105));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
