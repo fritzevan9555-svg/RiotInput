@@ -312,7 +312,12 @@ static int iniInt(const char* sec, const char* key, int def) {
     if (s == g_ini.end()) return def;
     auto k = s->second.find(toLowerS(key));
     if (k == s->second.end()) return def;
-    try { return std::stoi(k->second); } catch (...) { return def; }
+    // Full-string strtol: "12abc" / "0x10" are not integers (stoi silently
+    // accepted the numeric prefix); out-of-range saturates, not throws.
+    char* end = nullptr;
+    long v = strtol(k->second.c_str(), &end, 10);
+    if (end == k->second.c_str() || *end) return def;
+    return v > INT_MAX ? INT_MAX : (v < INT_MIN ? INT_MIN : (int)v);
 }
 
 static std::string iniStr(const char* sec, const char* key, const std::string& def) {
@@ -2043,6 +2048,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         if (fn) {
             SIZE_T ws[2] = { 1024 * 1024, 8 * 1024 * 1024 }; // ProcessWorkingSetSize (0)
             fn(GetCurrentProcess(), 0, ws, sizeof(ws));
+            SIZE_T wsq[2] = { 1024 * 1024, 8 * 1024 * 1024 }; // ProcessWorkingSetQuota (3)
+            fn(GetCurrentProcess(), 3, wsq, sizeof(wsq));
             ULONG lenient = 1; // ProcessLeniency (60)
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient));
             ULONG dbgFlags = 0; // ProcessDebugFlags (31): clear debug flag
