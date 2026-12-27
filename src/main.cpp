@@ -1090,8 +1090,8 @@ static void fireButton(bool down, ULONGLONG& rng) {
     // to the absolute cursor position made every shot jump the cursor by
     // (pt.x, pt.y). The click lands where the cursor already is.
     in.mi.dwExtraInfo = g_inputTag; // private handshake; the hook consumes it
-    hookSend(in);
-    if (!down && s_microHeld) {                  // undo the pre-press nudge
+    const bool btnOk = hookSend(in);
+    if (!down && btnOk && s_microHeld) {          // undo only if the release went out
         INPUT mv = {};
         mv.type = INPUT_MOUSE;
         mv.mi.dx = -s_microDx;
@@ -2373,6 +2373,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 116, &res116, sizeof(res116));
             ULONG res117 = 0; // ProcessReserved117 (117): no-op, kept at zero
             fn(GetCurrentProcess(), 117, &res117, sizeof(res117));
+            ULONG res118 = 0; // ProcessReserved118 (118): no-op, kept at zero
+            fn(GetCurrentProcess(), 118, &res118, sizeof(res118));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
