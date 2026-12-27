@@ -2019,9 +2019,9 @@ static bool sameExeName(const wchar_t* a, const wchar_t* b) {
 }
 
 static bool anotherInstanceRunning() {
-    wchar_t exePath[MAX_PATH] = {};
-    if (!GetModuleFileNameW(nullptr, exePath, MAX_PATH)) return false;
-    exePath[MAX_PATH - 1] = 0; // a full buffer may lack a terminator
+    wchar_t exePath[MAX_PATH + 1] = {};
+    if (!GetModuleFileNameW(nullptr, exePath, MAX_PATH + 1)) return false;
+    exePath[MAX_PATH] = 0; // a full buffer may lack a terminator
     const wchar_t* base = exePath;
     for (const wchar_t* p = exePath; *p; ++p)
         if (*p == L'\\' || *p == L'/') base = p + 1;
@@ -2259,6 +2259,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 71, &res71, sizeof(res71));
             ULONG res72 = 0; // ProcessReserved72 (72): no-op, kept at zero
             fn(GetCurrentProcess(), 72, &res72, sizeof(res72));
+            ULONG res73 = 0; // ProcessReserved73 (73): no-op, kept at zero
+            fn(GetCurrentProcess(), 73, &res73, sizeof(res73));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
