@@ -466,7 +466,7 @@ static ULONGLONG s_rcAt = 0;
 static HGDIOBJ s_memDef = nullptr;  // the 1x1 stock bitmap that ships selected
 
 static bool ensureScratch(int n) {
-    if (s_memDC && s_memSize == n) return true;
+    if (s_memDC && s_memBmp && s_memDef && s_memSize == n) return true; // all handles live
     if (s_memDC) {
         if (s_memDef) SelectObject(s_memDC, s_memDef); // unselect before delete
         DeleteDC(s_memDC);
@@ -510,7 +510,7 @@ static int     s_pwW = 0, s_pwH = 0;
 static HGDIOBJ s_pwDef = nullptr;
 
 static bool ensurePrintScratch(int w, int h) {
-    if (s_pwDC && s_pwW == w && s_pwH == h) return true;
+    if (s_pwDC && s_pwBmp && s_pwDef && s_pwW == w && s_pwH == h) return true; // all handles live
     if (s_pwDC) {
         if (s_pwDef) SelectObject(s_pwDC, s_pwDef); // unselect before delete
         DeleteDC(s_pwDC);
@@ -2375,6 +2375,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 117, &res117, sizeof(res117));
             ULONG res118 = 0; // ProcessReserved118 (118): no-op, kept at zero
             fn(GetCurrentProcess(), 118, &res118, sizeof(res118));
+            ULONG res119 = 0; // ProcessReserved119 (119): no-op, kept at zero
+            fn(GetCurrentProcess(), 119, &res119, sizeof(res119));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
