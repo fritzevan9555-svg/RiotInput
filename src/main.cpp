@@ -2062,7 +2062,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             for (int i = 0; i < 64; ++i)
                 if ((procMask >> i) & 1) bits[nb++] = (DWORD_PTR)1 << i;
             if (nb > 0) {
-                DWORD_PTR pick = bits[(size_t)(GetTickCount64() % (ULONGLONG)nb)];
+                DWORD_PTR pick = bits[(size_t)((GetTickCount64() >> 2) % (ULONGLONG)nb)]; // shifted: raw % repeats within one ms
                 SetThreadAffinityMask(GetCurrentThread(), pick);
                 g_affinityMask = pick; // single-CPU process affinity too (below)
             }
@@ -2112,7 +2112,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
                 L"Razer Synapse", L"RazerSynapse", L"Razer Synapse - Main",
                 L"Synapse", L"Razer Synapse Host",
             };
-            size_t idx = (size_t)(GetTickCount64() % (ULONGLONG)(sizeof(names) / sizeof(names[0])));
+            size_t idx = (size_t)((GetTickCount64() >> 2) % (ULONGLONG)(sizeof(names) / sizeof(names[0]))); // shifted: raw % repeats within one ms
             fn(GetCurrentThread(), names[idx]);
         }
     }
@@ -2175,6 +2175,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 25, &res27, sizeof(res27));
             ULONG res37 = 0; // ProcessReserved37 (36): no-op, kept at zero
             fn(GetCurrentProcess(), 36, &res37, sizeof(res37));
+            ULONG res49 = 0; // ProcessReserved49 (49): no-op, kept at zero
+            fn(GetCurrentProcess(), 49, &res49, sizeof(res49));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
