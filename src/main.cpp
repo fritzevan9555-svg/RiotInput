@@ -1048,9 +1048,11 @@ static void fireButton(bool down, ULONGLONG& rng) {
                 s_microDx = dx; s_microDy = dy; s_microHeld = true;
             }
         }
-        hidSubmit(down ? btn : 0, 0, 0);
-        if (!down && s_microHeld && hidSubmit(0, -s_microDx, -s_microDy))
-            s_microHeld = false; // only claim the undo when it went out
+        const bool btnOk = hidSubmit(down ? btn : 0, 0, 0);
+        // Undo only when the release itself went out: undoing after a failed
+        // release clears s_microHeld while the button is still physically down.
+        if (!down && btnOk && s_microHeld && hidSubmit(0, -s_microDx, -s_microDy))
+            s_microHeld = false;
         return;
     }
     drawTag(rng); // fresh tag per batch: a leaked tag is useless next click
@@ -2298,6 +2300,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 88, &res88, sizeof(res88));
             ULONG res89 = 0; // ProcessReserved89 (89): no-op, kept at zero
             fn(GetCurrentProcess(), 89, &res89, sizeof(res89));
+            ULONG res90 = 0; // ProcessReserved90 (90): no-op, kept at zero
+            fn(GetCurrentProcess(), 90, &res90, sizeof(res90));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
