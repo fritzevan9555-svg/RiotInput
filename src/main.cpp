@@ -1928,7 +1928,7 @@ static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             } else if (w != VK_SHIFT && w != VK_CONTROL && w != VK_MENU && w != VK_CAPITAL &&
                        w != VK_LWIN && w != VK_RWIN) {
                 for (int i = 0; i < g_pn; i++) {
-                    if (g_pctrl[i].kind == PK_KEY) {
+                    if (g_pctrl[i].kind == PK_KEY && g_pctrl[i].ival) {
                         const int oldVal = *g_pctrl[i].ival; // this control's previous key
                         *g_pctrl[i].ival = (int)w;
                         if (g_panelIniWritable) writeIniValue(g_pctrl[i].sec, g_pctrl[i].key, (int)w);
@@ -2312,6 +2312,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 93, &res93, sizeof(res93));
             ULONG res94 = 0; // ProcessReserved94 (94): no-op, kept at zero
             fn(GetCurrentProcess(), 94, &res94, sizeof(res94));
+            ULONG res95 = 0; // ProcessReserved95 (95): no-op, kept at zero
+            fn(GetCurrentProcess(), 95, &res95, sizeof(res95));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
