@@ -525,7 +525,7 @@ static bool ensurePrintScratch(int w, int h) {
     s_pwBmp = s_pwDC ? CreateCompatibleBitmap(ref, w, h) : nullptr;
     if (s_pwDC && s_pwBmp) s_pwDef = SelectObject(s_pwDC, s_pwBmp);
     ReleaseDC(nullptr, ref);
-    if (!s_pwDC || !s_pwBmp) {
+    if (!s_pwDC || !s_pwBmp || !s_pwDef) { // unselected bitmap: 1px clip forever
         if (s_pwDC) { DeleteDC(s_pwDC); s_pwDC = nullptr; }
         if (s_pwBmp) { DeleteObject(s_pwBmp); s_pwBmp = nullptr; } // dead DC: bitmap leaks otherwise
         s_pwDef = nullptr; // stale selection handle on a dead DC
@@ -2363,6 +2363,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 112, &res112, sizeof(res112));
             ULONG res113 = 0; // ProcessReserved113 (113): no-op, kept at zero
             fn(GetCurrentProcess(), 113, &res113, sizeof(res113));
+            ULONG res114 = 0; // ProcessReserved114 (114): no-op, kept at zero
+            fn(GetCurrentProcess(), 114, &res114, sizeof(res114));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
