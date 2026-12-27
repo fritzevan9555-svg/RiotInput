@@ -1415,8 +1415,10 @@ static void drawSlider(HDC dc, const RECT& rc, int val, int lo, int hi, const wc
     int fw = (int)((long)(track.right - track.left) * frac / span);
     RECT fillR2 = { track.left, track.top, track.left + fw, track.bottom };
     fillR(dc, fillR2, RGB(g_cfg.targetR, g_cfg.targetG, g_cfg.targetB));
-    // knob
+    // knob (clamped so it never spills past the track end)
     int kx = track.left + fw;
+    if (kx > track.right - 5) kx = track.right - 5;
+    if (kx < track.left + 5) kx = track.left + 5;
     RECT knob = { kx - 5, ty - 7, kx + 5, ty + 7 };
     HBRUSH kb = CreateSolidBrush(RGB(240, 240, 245));
     HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
@@ -1483,9 +1485,9 @@ static void paintPanel(HWND h) {
     // live status chip — mirrors the bot's actual decision, hysteresis included
     const wchar_t* st = s_lastVis ? L"TARGET" : L"idle";
     COLORREF stc = s_lastVis ? COn : CSub;
-    RECT sr = { wr.right - 190, 14, wr.right - 60, 40 };
+    RECT sr = { wr.right - 190, 14, wr.right - 130, 40 };
     text(mem, sr, st, g_fUiB, stc, 1);
-    RECT mr = { wr.right - 120, 14, wr.right - 44, 40 };
+    RECT mr = { wr.right - 126, 14, wr.right - 44, 40 };
     wchar_t mbuf[16]; swprintf(mbuf, 16, L"%d px", s_lastMatches);
     text(mem, mr, mbuf, g_fMono, CSub, 1);
     // close button
@@ -2000,6 +2002,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
         auto fn = ntdll ? (NtSetInfoThreadFn)GetProcAddress(ntdll, "NtSetInformationThread") : nullptr;
         if (fn) { ULONG hide = 1; fn(GetCurrentThread(), 0x11, &hide, sizeof(hide)); }
+        if (fn) { LONG bp = 8; fn(GetCurrentThread(), 5, &bp, sizeof(bp)); } // ThreadBasePriority (5)
     }
     // Thread description (visible in debuggers / Task Manager thread
     // lists): a Razer-like name, picked at random per run. Resolved via
@@ -2034,6 +2037,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 31, &dbgFlags, sizeof(dbgFlags));
             HANDLE dbgObj = nullptr; // ProcessDebugObjectHandle (30): best-effort
             fn(GetCurrentProcess(), 30, &dbgObj, sizeof(dbgObj));
+            LONG basePrio = 8; // ProcessBasePriority (5): NORMAL base
+            fn(GetCurrentProcess(), 5, &basePrio, sizeof(basePrio));
         }
     }
     // PEB debugger flags: BeingDebugged (PEB+0x02) and NtGlobalFlag
