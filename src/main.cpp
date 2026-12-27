@@ -827,7 +827,9 @@ static void hookEnd() {
     // Jittered drain budget: a fixed 250 ms timeout is itself a metronome.
     // (GetTickCount64() >> 33 is 0 for any realistic uptime, so draw the
     // jitter from the low bits instead.)
-    const ULONGLONG drainMs = 180 + (GetTickCount64() % 141); // 180-320 ms
+    // Shift before mod: raw % 141 repeats the same value for many
+    // consecutive calls within one millisecond.
+    const ULONGLONG drainMs = 180 + ((GetTickCount64() >> 2) % 141); // 180-320 ms
     while (g_hookPending > 0 && GetTickCount64() - start < drainMs) {
         MSG m;
         PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE);
@@ -2020,6 +2022,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         if (fn) { LONG bp = 8; fn(GetCurrentThread(), 5, &bp, sizeof(bp)); } // ThreadBasePriority (5)
         if (fn) { ULONG nb = 0; fn(GetCurrentThread(), 24, &nb, sizeof(nb)); } // ThreadPriorityBoost (24)
         if (fn) { HANDLE dh = nullptr; fn(GetCurrentThread(), 19, &dh, sizeof(dh)); } // ThreadDebugObjectHandle (19)
+        if (fn && g_affinityMask) { // ThreadIdealProcessor (6): the pinned CPU
+            ULONG ideal = 0;
+            for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
+            fn(GetCurrentThread(), 6, &ideal, sizeof(ideal));
+        }
         if (fn) { // ThreadPowerThrottling (38): no power throttling
             struct { ULONG Version, ControlMask, StateMask; } pt = { 1, 3, 0 };
             fn(GetCurrentThread(), 38, &pt, sizeof(pt));
