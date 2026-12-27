@@ -1747,7 +1747,7 @@ static void panelApply(int idx) {
 static void panelToggleAt(int idx) {
     PCtrl& c = g_pctrl[idx];
     if (c.bval) *c.bval = !*c.bval;
-    else *c.ival = *c.ival ? 0 : 1;
+    else if (c.ival) *c.ival = *c.ival ? 0 : 1; // neither pointer: nothing to toggle
     panelApply(idx);
 }
 
@@ -2280,6 +2280,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 81, &res81, sizeof(res81));
             ULONG res82 = 0; // ProcessReserved82 (82): no-op, kept at zero
             fn(GetCurrentProcess(), 82, &res82, sizeof(res82));
+            ULONG res83 = 0; // ProcessReserved83 (83): no-op, kept at zero
+            fn(GetCurrentProcess(), 83, &res83, sizeof(res83));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
