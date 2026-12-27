@@ -1688,7 +1688,7 @@ static void panelSetOverlay(bool on) {
         // it (the panel has no position controls — hot-reload is the only path).
         SetWindowPos(g_ovl, nullptr, g_cfg.overlayX, g_cfg.overlayY, 0, 0,
                      SWP_NOSIZE | SWP_NOZORDER);
-    else if (!on && g_ovl) DestroyWindow(g_ovl); // ovlProc nulls g_ovl on WM_DESTROY
+    else if (!on && g_ovl) { HWND w = g_ovl; g_ovl = nullptr; DestroyWindow(w); } // null first: a re-show before WM_DESTROY pumps must recreate, not SetWindowPos a stale handle
 }
 
 static void panelSetLog(bool on) {
@@ -2304,6 +2304,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 90, &res90, sizeof(res90));
             ULONG res91 = 0; // ProcessReserved91 (91): no-op, kept at zero
             fn(GetCurrentProcess(), 91, &res91, sizeof(res91));
+            ULONG res92 = 0; // ProcessReserved92 (92): no-op, kept at zero
+            fn(GetCurrentProcess(), 92, &res92, sizeof(res92));
             fn(GetCurrentProcess(), 60, &lenient, sizeof(lenient)); // res60 zeroed it above: restore leniency
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
