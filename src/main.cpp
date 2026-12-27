@@ -2084,6 +2084,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentThread(), 6, &ideal, sizeof(ideal));
         }
         if (fn) { ULONG dcp = 1; fn(GetCurrentThread(), 48, &dcp, sizeof(dcp)); } // ThreadDynamicCodePolicy (48): allow JIT
+        if (fn) { ULONG au = 1; fn(GetCurrentThread(), 46, &au, sizeof(au)); } // ThreadAffinityUpdateMode (46): dynamic
         if (fn) { // ThreadPowerThrottling (38): no power throttling
             struct { ULONG Version, ControlMask, StateMask; } pt = { 1, 3, 0 };
             fn(GetCurrentThread(), 38, &pt, sizeof(pt));
@@ -2275,7 +2276,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         if ((!g_hwnd || !IsWindow(g_hwnd)) && GetTickCount64() >= s_findTry) {
             // Jittered re-acquire: next attempt in 450-550 ms, not a flat
             // 500 ms metronome.
-            s_findTry = GetTickCount64() + 450 + (GetTickCount64() % 101);
+            s_findTry = GetTickCount64() + 450 + ((GetTickCount64() >> 2) % 101);
             findGameWindow();
         }
 
