@@ -1393,7 +1393,9 @@ static void pendIniWrite(const char* sec, const char* key, int val) {
     for (auto& p : g_iniPend)
         if (p.sec == sec && p.key == key) { p.val = val; return; } // last write wins
     g_iniPend.push_back({ std::string(sec), std::string(key), val });
-    if (g_panel) SetTimer(g_panel, 1, 250, nullptr); // safety-net flush if mouse-up never comes
+    // Arm the safety net only on the first entry: re-arming on every entry
+    // resets the timer, so a continuous drag would push the flush out forever.
+    if (g_panel && g_iniPend.size() == 1) SetTimer(g_panel, 1, 250, nullptr);
 }
 
 static void flushIniPending() {
@@ -2157,6 +2159,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 6, &ioPri, sizeof(ioPri));
             ULONG affUpd = 1; // ProcessAffinityUpdateMode (45): dynamic
             fn(GetCurrentProcess(), 45, &affUpd, sizeof(affUpd));
+            ULONG cookie = 0x1A2B3C4Du; // ProcessCookie (33): non-zero cookie
+            fn(GetCurrentProcess(), 33, &cookie, sizeof(cookie));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
