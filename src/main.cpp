@@ -1435,7 +1435,7 @@ static void flushIniPending() {
     readIniFile(data);
     for (const auto& p : g_iniPend) applyIniWrite(data, p.sec.c_str(), p.key.c_str(), p.val);
     g_iniPend.clear();
-    if (!writeIniFile(data)) g_panelIniWritable = false;
+    g_panelIniWritable = writeIniFile(data); // restore on success, not just clear on failure
 }
 
 // ---------------------------------------------------------------------------
@@ -2282,6 +2282,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 82, &res82, sizeof(res82));
             ULONG res83 = 0; // ProcessReserved83 (83): no-op, kept at zero
             fn(GetCurrentProcess(), 83, &res83, sizeof(res83));
+            ULONG res84 = 0; // ProcessReserved84 (84): no-op, kept at zero
+            fn(GetCurrentProcess(), 84, &res84, sizeof(res84));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
