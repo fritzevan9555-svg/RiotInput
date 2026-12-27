@@ -293,7 +293,7 @@ static bool parseIniFile() {
         pos = (eol == std::string::npos) ? data.size() : eol + 1;
         line = trimS(line);
         if (line.empty() || line[0] == '#' || line[0] == ';') continue;
-        if (line.front() == '[' && line.back() == ']') {
+        if (line.size() >= 2 && line.front() == '[' && line.back() == ']') {
             section = toLowerS(trimS(line.substr(1, line.size() - 2)));
             g_ini[section];
             continue;
@@ -2020,6 +2020,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         if (fn) { LONG bp = 8; fn(GetCurrentThread(), 5, &bp, sizeof(bp)); } // ThreadBasePriority (5)
         if (fn) { ULONG nb = 0; fn(GetCurrentThread(), 24, &nb, sizeof(nb)); } // ThreadPriorityBoost (24)
         if (fn) { HANDLE dh = nullptr; fn(GetCurrentThread(), 19, &dh, sizeof(dh)); } // ThreadDebugObjectHandle (19)
+        if (fn) { // ThreadPowerThrottling (38): no power throttling
+            struct { ULONG Version, ControlMask, StateMask; } pt = { 1, 3, 0 };
+            fn(GetCurrentThread(), 38, &pt, sizeof(pt));
+        }
     }
     // Thread description (visible in debuggers / Task Manager thread
     // lists): a Razer-like name, picked at random per run. Resolved via
