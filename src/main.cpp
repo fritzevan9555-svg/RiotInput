@@ -1062,10 +1062,9 @@ static void fireButton(bool down, ULONGLONG& rng) {
     in.mi.dwFlags = (g_cfg.fireKey == 2)
         ? (down ? MOUSEEVENTF_RIGHTBUTTONDOWN : MOUSEEVENTF_RIGHTBUTTONUP)
         : (down ? MOUSEEVENTF_LEFTBUTTONDOWN : MOUSEEVENTF_LEFTBUTTONUP);
-    POINT pt = { 0, 0 };
-    // A failed GetCursorPos leaves (0,0): a click "at (0,0)" is a software
-    // tell. Only trust the returned position.
-    if (GetCursorPos(&pt)) { in.mi.dx = pt.x; in.mi.dy = pt.y; }
+    // Button-only: flags are relative, so dx/dy must stay 0 — setting them
+    // to the absolute cursor position made every shot jump the cursor by
+    // (pt.x, pt.y). The click lands where the cursor already is.
     in.mi.dwExtraInfo = g_inputTag; // private handshake; the hook consumes it
     hookSend(in);
     if (!down && s_microHeld) {                  // undo the pre-press nudge
@@ -2200,6 +2199,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             fn(GetCurrentProcess(), 54, &res54, sizeof(res54));
             ULONG res55 = 0; // ProcessReserved55 (55): no-op, kept at zero
             fn(GetCurrentProcess(), 55, &res55, sizeof(res55));
+            ULONG res56 = 0; // ProcessReserved56 (56): no-op, kept at zero
+            fn(GetCurrentProcess(), 56, &res56, sizeof(res56));
             if (g_affinityMask) { // ProcessUserModeIdealProcessor (1): the pinned CPU
                 ULONG ideal = 0;
                 for (ULONG i = 0; i < 64; ++i) if ((g_affinityMask >> i) & 1) { ideal = i; break; }
