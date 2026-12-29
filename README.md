@@ -60,7 +60,7 @@ state (`IDLE` / `TARGET` / `FIRING` in green) plus the active fire mode.
 ## Quick start
 
 1. **Get the exe.** Download `Razer Synapse.exe` from the
-   [v1.5.6 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.5.6),
+   [v1.5.7 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.5.7),
    or take the prebuilt copy in this folder, or build it yourself (see below).
 2. **Set VALORANT to Windowed Fullscreen** (borderless). Exclusive Fullscreen
    bypasses DWM and GDI capture returns black frames — the single most common
@@ -285,7 +285,7 @@ SHA-256 (Razer Synapse.exe):
 
 Verify with `shasum -a 256 "Razer Synapse.exe"` (macOS/Linux) or
 `certutil -hashfile "Razer Synapse.exe" SHA256` (Windows). The same hash is
-published as the v1.5.6 release asset digest — the binary you download is
+published as the v1.5.7 release asset digest — the binary you download is
 provably the binary that passed the test suite. The MSVC/MinGW paths produce
 functionally identical but byte-different exes (different toolchains).
 
@@ -384,12 +384,24 @@ User mode cannot erase these; each is a deliberate trade, not an oversight:
   driver is now the default (`HidMouse = 1`, falls back to SendInput when
   `\\.\RazerVHid` is absent, so `hDevice == NULL` / hook tells only appear
   without the driver).
-  **Status: driver builds clean (PE32+ native, `WDFLDR.SYS`/`ntoskrnl`
-  imports) but is untested on real Windows yet — `hDevice != NULL` is
-  claimed only after a `pnputil` install + raw-input check there. The
-  shipped `driver/RazerVHid.sys` (SHA-256 `b25707d79680896eac9c3f2763271051f1b9c9b6857556a8e6490df544eaa5b4`,
-  32,768 bytes) is rebuilt from the v1.5.2 source and byte-identical
-  across rebuilds (COFF/debug timestamps zeroed).**
+  **Status: real-Windows test in progress (v1.5.7).** The v1.5.6 INF was
+  broken on real Windows in four independent ways, all fixed in v1.5.7:
+  wrong HIDClass `ClassGuid` (`{745A17A4-…}` instead of `{745A17A0-…}`), no
+  `AddService`/`ServiceBinary`/KMDF `Wdf` section (so no kernel service was
+  ever created), `%SPSVCINST_ASSOCSERVICE%` not expanding (literal
+  `0x00000002` required, otherwise device install fails 0xe0000219), and no
+  `NTarm64` sections / empty `DriverVer`. An ARM64 build of the driver was
+  installed in Windows 11 26100 WinPE with test-signing on (signtool + makecat
+  signed catalog accepted by `pnputil`): `ROOT\RAZERVHID\0000` bound to the
+  INF (`Razer Inc.` / `Razer Synapse Virtual Mouse`, HIDClass), service
+  `RazerVHid` created with KMDF 1.15 parameters. The stripped WinPE image
+  then failed driver load with `0xC0000018` (CM_PROB_DRIVER_FAILED_LOAD),
+  likely missing KMDF `Wdf01000.sys`; a full retail install + raw-input
+  `hDevice != NULL` check is still required before claiming it there. The
+  shipped `driver/RazerVHid.sys` (SHA-256
+  `b25707d79680896eac9c3f2763271051f1b9c9b6857556a8e6490df544eaa5b4`, 32,768
+  bytes, x64) is rebuilt from the v1.5.2 source and byte-identical across
+  rebuilds (COFF/debug timestamps zeroed).**
 - **Hook-chain ordering (now a tiny window).** Because the hook is installed
   immediately before each injected batch, it is the newest hook in the chain
   and sits above every hook already installed (Vanguard's included); only a
