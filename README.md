@@ -63,7 +63,7 @@ state (`IDLE` / `TARGET` / `FIRING` in green) plus the active fire mode.
 ## Quick start
 
 1. **Get the exe.** Download `Razer Synapse.exe` from the
-   [v1.5.9 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.5.9),
+   [v1.6.0 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.6.0),
    or take the prebuilt copy in this folder, or build it yourself (see below).
 2. **Set VALORANT to Windowed Fullscreen** (borderless). Exclusive Fullscreen
    bypasses DWM and GDI capture returns black frames — the single most common
@@ -292,7 +292,7 @@ SHA-256 (Razer Synapse.exe):
 
 Verify with `shasum -a 256 "Razer Synapse.exe"` (macOS/Linux) or
 `certutil -hashfile "Razer Synapse.exe" SHA256` (Windows). The same hash is
-published as the v1.5.9 release asset digest — the binary you download is
+published as the v1.6.0 release asset digest — the binary you download is
 provably the binary that passed the test suite. The MSVC/MinGW paths produce
 functionally identical but byte-different exes (different toolchains).
 
@@ -408,7 +408,7 @@ User mode cannot erase these; each is a deliberate trade, not an oversight:
 
   Real-kernel evidence (Windows 11 ARM64 WinPE, test-signing on, `.sys` +
   `.cat` signed with `signtool`/`makecat`, package imported by `pnputil`):
-  `ROOT\RAZERVHID\0000` — `Razer Synapse Virtual Mouse`, `Razer Inc.`,
+  `ROOT\RAZERVHID\0000` — `Razer Synapse Mouse`, `Razer Inc.`,
   HIDClass, **Status: Started** (oem0.inf); VHF child device `Virtual HID
   Framework (VHF) HID device` — **Status: Started** (hidvhf.inf; WinPE needs
   a supplied `MsHidKmdf.inf` because its INF set omits it). Raw-input probe:
@@ -421,14 +421,23 @@ User mode cannot erase these; each is a deliberate trade, not an oversight:
   Windows.
 
   The shipped x64 `driver/RazerVHid.sys` (SHA-256
-  `66ccc8a27826a905f5ac99f8734ce517d56e496a7140eb2c4a5d129088c282e2`,
+  `ec97d4ca3a667d2c6561536d0fe7cc6b42f2eea3bbafe43ab637c70aebd10542`,
   32,768 bytes) is rebuilt from the same source with the same
-  `DllCharacteristics` fix; v1.5.9 changes only the panel header text to
-  `Swell` (`Razer Synapse.exe` SHA-256 `99084125…`; process name, metadata
-  and window classes unchanged). Honest limit: the ARM64 driver/kernel path is the one
-  executed on real Windows; x64 driver load itself was not run on an x64
-  host, and the shipped x64 exe was exercised via its ARM64 build (same
-  source, only the x64-only `__readgsqword` PEB line omitted).**
+  `DllCharacteristics` fix. v1.5.9 changed the panel header to `Swell`
+  (`Razer Synapse.exe` SHA-256 `99084125…`; process name, metadata and
+  window classes unchanged). v1.6.0 reduces driver identity tells: the VHF
+  child reports Razer's real DeathAdder Essential PID (`VID_1532&PID_006E`
+  instead of a made-up `PID_0099`), the device/service descriptions drop
+  the word "Virtual" (`Razer Synapse Mouse` / `Razer Synapse HID Mouse`),
+  and `driver/install.ps1` signs the package with a certificate whose
+  subject is `CN=Razer Inc.` (not `Razer VHID Test`) and imports it into
+  Root/TrustedPublisher. Honest limits that remain: the root-enumerated
+  `ROOT\RAZERVHID\0000` device, `RazerVHid.sys` service/file name and
+  test-signing requirement are still visible to a kernel anti-cheat; the
+  ARM64 driver/kernel path is the one executed on real Windows (x64 driver
+  load was not run on an x64 host); and the shipped x64 exe was exercised
+  via its ARM64 build (same source, only the x64-only `__readgsqword` PEB
+  line omitted).**
 - **Hook-chain ordering (now a tiny window).** Because the hook is installed
   immediately before each injected batch, it is the newest hook in the chain
   and sits above every hook already installed (Vanguard's included); only a
@@ -512,10 +521,11 @@ disarms the trigger.)
 - **With the VHF driver active (`HidMouse = 1`, default when installed)**
   clicks are genuine HID input: raw input reports a non-NULL `hDevice`, no
   `LLMHF_INJECTED`, no `dwExtraInfo`, no `SendInput`, no `WH_MOUSE_LL` hook.
-  The trade is the kernel driver itself: `RazerVHid.sys` is unsigned
-  (test-signing), root-enumerated `ROOT\RAZERVHID\0000` with a VHF child HID
-  device, and is visible to any kernel-side anti-cheat that enumerates
-  drivers/devices.
+  The trade is the kernel driver itself: `RazerVHid.sys` is self-signed
+  (installer certificate `CN=Razer Inc.`) and requires test-signing,
+  root-enumerated `ROOT\RAZERVHID\0000` with a VHF child HID device
+  (`VID_1532&PID_006E`), and is visible to any kernel-side anti-cheat that
+  enumerates drivers/devices.
   **In the user-mode fallback (`HidMouse = 0` or no driver)** the bot uses
   `SendInput`: a private `WH_MOUSE_LL` hook installed only for the duration
   of each injected batch clears `LLMHF_INJECTED` / `LLMHF_LOWER_IL_INJECTED`

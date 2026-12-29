@@ -130,7 +130,7 @@ RazerVhidEvtDeviceAdd(
                     sizeof(g_MouseReportDescriptor),
                     (PUCHAR)g_MouseReportDescriptor);
     vhf.VendorID = 0x1532;      // Razer
-    vhf.ProductID = 0x0099;     // virtual mouse
+    vhf.ProductID = 0x006E;     // DeathAdder Essential (real Razer PID)
     vhf.VersionNumber = 0x0110;
 
     status = VhfCreate(&vhf, &ctx->VhfHandle);

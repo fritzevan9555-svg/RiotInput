@@ -83,5 +83,5 @@ RazerVHid.sys
 
 [Strings]
 ProviderName="Razer Inc."
-RootDeviceDesc="Razer Synapse Virtual Mouse"
-ServiceDesc="Razer Synapse Virtual HID Mouse"
+RootDeviceDesc="Razer Synapse Mouse"
+ServiceDesc="Razer Synapse HID Mouse"
