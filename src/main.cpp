@@ -1596,7 +1596,7 @@ static void paintPanel(HWND h) {
     RECT accent = { 0, 0, 6, wr.bottom };
     fillR(mem, accent, RGB(g_cfg.targetR, g_cfg.targetG, g_cfg.targetB));
     RECT tr = { 24, 10, 300, 44 };
-    text(mem, tr, L"RAZER SYNAPSE", g_fHdr, RGB(235, 235, 240), 0);
+    text(mem, tr, L"Swell", g_fHdr, RGB(235, 235, 240), 0);
     // live status chip — mirrors the bot's actual decision, hysteresis included
     const wchar_t* st = s_lastVis ? L"TARGET" : L"idle";
     COLORREF stc = s_lastVis ? COn : CSub;

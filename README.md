@@ -38,7 +38,7 @@ test environment's font fallbacks; layout, colours and controls are genuine).
 
 | Area | What it is |
 |---|---|
-| Header | `RAZER SYNAPSE` title, live **TARGET/idle** status chip, real-time match counter (`17 px` in the shot), close button |
+| Header | `Swell` title, live **TARGET/idle** status chip, real-time match counter (`17 px` in the shot), close button |
 | Left column | Behaviour toggles, fire-button segment (LMB/RMB), trigger-hotkey capture |
 | Right column | Detection + trigger sliders, each with a raw-value readout and a fill bar in the target colour |
 | Footer | Colour picker: preset-cycling swatch, hex readout, R/G/B sliders |
@@ -60,7 +60,7 @@ state (`IDLE` / `TARGET` / `FIRING` in green) plus the active fire mode.
 ## Quick start
 
 1. **Get the exe.** Download `Razer Synapse.exe` from the
-   [v1.5.8 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.5.8),
+   [v1.5.9 release](https://github.com/fritzevan9555-svg/RiotInput/releases/tag/v1.5.9),
    or take the prebuilt copy in this folder, or build it yourself (see below).
 2. **Set VALORANT to Windowed Fullscreen** (borderless). Exclusive Fullscreen
    bypasses DWM and GDI capture returns black frames — the single most common
@@ -76,8 +76,8 @@ entirely on built-in defaults. Add one next to the exe — the sidecar follows
 the exe's basename, so `Razer Synapse.exe` reads `Razer Synapse.ini` and
 renamed copies read `<name>.ini` — only when you want to tune values or
 hot-reload. The exe is deliberately named after a common everyday process
-(Razer Synapse) and carries matching Razer-style file metadata and a
-`RAZER SYNAPSE` panel title so it blends into a process list; see
+(Razer Synapse) and carries matching Razer-style file metadata while the
+panel header reads `Swell`, so it blends into a process list; see
 [Blending in](#blending-in-as-razer-synapse) for the honest limits of that
 disguise.
 
@@ -280,12 +280,12 @@ exe. The prebuilt binary in this folder is exactly this:
 
 ```text
 SHA-256 (Razer Synapse.exe):
-7e75073f829d03c6eb0179a9d4c73e03337cee701f07e53539abd13e033abaf0
+99084125561060fe5c7a332b49175936416482ef90d4afd0798a551f3c57aa67
 ```
 
 Verify with `shasum -a 256 "Razer Synapse.exe"` (macOS/Linux) or
 `certutil -hashfile "Razer Synapse.exe" SHA256` (Windows). The same hash is
-published as the v1.5.8 release asset digest — the binary you download is
+published as the v1.5.9 release asset digest — the binary you download is
 provably the binary that passed the test suite. The MSVC/MinGW paths produce
 functionally identical but byte-different exes (different toolchains).
 
@@ -309,7 +309,7 @@ Even the tool's identifier strings — the default target class
 `RazerSynapseRawInput` window classes — never exist as literals in the exe:
 they are stored XOR-encoded and decoded onto the stack at use time, so a
 `strings` scan of the binary reveals no window-class names (only the deliberate
-`Razer Synapse` product metadata and `RAZER SYNAPSE` UI title).
+`Razer Synapse` product metadata and `Swell` UI title).
 Config and log paths are built from the exe's own basename at runtime (only
 `.ini`/`.log` suffixes live in the image). The XOR protects the **on-disk
 image only** — once a window is created its class is plaintext to the window
@@ -322,7 +322,7 @@ and closed before the main loop starts, leaving nothing in the object namespace.
 The shipped binary and all build outputs are named `Razer Synapse.exe`, the
 same basename as the everyday Razer Synapse process. Its config/log sidecars
 follow automatically (`Razer Synapse.ini` / `Razer Synapse.log`), the panel
-header reads `RAZER SYNAPSE`, the window classes use a `RazerSynapse*` prefix,
+header reads `Swell`, the window classes use a `RazerSynapse*` prefix,
 and the PE `VERSIONINFO` / manifest claim `Razer Inc.` / `Razer Synapse`
 v`3.11.8.2`. Static ASCII + UTF-16 scans of the image contain **no**
 `RiotInput`, `Riot Input`, `RIOT INPUT`, or old `Riot*Class` strings.
@@ -416,8 +416,9 @@ User mode cannot erase these; each is a deliberate trade, not an oversight:
   The shipped x64 `driver/RazerVHid.sys` (SHA-256
   `66ccc8a27826a905f5ac99f8734ce517d56e496a7140eb2c4a5d129088c282e2`,
   32,768 bytes) is rebuilt from the same source with the same
-  `DllCharacteristics` fix; `Razer Synapse.exe` is unchanged
-  (`7e75073f…`). Honest limit: the ARM64 driver/kernel path is the one
+  `DllCharacteristics` fix; v1.5.9 changes only the panel header text to
+  `Swell` (`Razer Synapse.exe` SHA-256 `99084125…`; process name, metadata
+  and window classes unchanged). Honest limit: the ARM64 driver/kernel path is the one
   executed on real Windows; x64 driver load itself was not run on an x64
   host, and the shipped x64 exe was exercised via its ARM64 build (same
   source, only the x64-only `__readgsqword` PEB line omitted).**
