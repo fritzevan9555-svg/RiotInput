@@ -54,6 +54,19 @@ AddService=RazerVHid,0x00000002,RazerVHid_Service_Inst
 [RazerVHid_Device.NTarm64.Wdf]
 KmdfService=RazerVHid,RazerVHid_wdfsect
 
+; --- VHF lower filter (required by VhfCreate/VhfStart) ----------------------
+[RazerVHid_Device.NT.HW]
+AddReg=RazerVHid_Hw_AddReg
+
+[RazerVHid_Device.NTamd64.HW]
+AddReg=RazerVHid_Hw_AddReg
+
+[RazerVHid_Device.NTarm64.HW]
+AddReg=RazerVHid_Hw_AddReg
+
+[RazerVHid_Hw_AddReg]
+HKR,,"LowerFilters",0x00010000,"vhf"
+
 ; --- shared service / KMDF sections -----------------------------------------
 [RazerVHid_Service_Inst]
 DisplayName=%ServiceDesc%

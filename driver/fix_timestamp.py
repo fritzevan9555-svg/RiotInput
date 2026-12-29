@@ -3,6 +3,14 @@ p = sys.argv[1]
 d = bytearray(open(p, 'rb').read())
 pe = struct.unpack_from('<I', d, 0x3c)[0]
 struct.pack_into('<I', d, pe + 8, 0)  # COFF TimeDateStamp
+# The Zig/lld linker stamps DllCharacteristics=0x8160 (user-mode
+# TERMINAL_SERVER_AWARE flag) on native kernel drivers; the ARM64 kernel
+# loader rejects that with STATUS_CONFLICTING_ADDRESSES (0xC0000018) /
+# CM_PROB_DRIVER_FAILED_LOAD. Clear bit 0x8000 (keep 0x0160: HIGH_ENTROPY_VA |
+# DYNAMIC_BASE | NX_COMPAT) so the driver loads on real Windows.
+opt = pe + 24
+dc = struct.unpack_from('<H', d, opt + 70)[0]
+struct.pack_into('<H', d, opt + 70, (dc & ~0x8000) | 0x4000)
 # Debug directory (data dir 6, PE32+ base opt+112): zero each entry's
 # TimeDateStamp so rebuilds are byte-identical.
 opt = pe + 24
