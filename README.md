@@ -2,10 +2,13 @@
 
 Single-file C++ triggerbot that fires when a chosen **colour** appears under
 your crosshair. Built for maximum stealth against **Riot Vanguard** (and any
-other anti-cheat): it never touches VALORANT's memory, never injects, never
-loads a driver.
+other anti-cheat): it never touches VALORANT's memory and never injects.
+With the bundled VHF virtual-HID driver (`HidMouse = 1`, the default when
+`\\.\RazerVHid` is installed) clicks arrive as real HID hardware input —
+non-NULL raw-input `hDevice`, no `SendInput`, no mouse hook — and it falls
+back to a pure user-mode `SendInput` path when the driver is absent.
 
-![Razer Synapse settings panel](docs/img/panel.png)
+![Settings panel](docs/img/panel.png)
 
 *The settings panel — dark tool window, live status header, sliders with
 readouts, and a colour picker that re-tints the whole UI.*
@@ -165,7 +168,8 @@ Every poll, in order:
    (no flicker at the boundary) and a stealth property (no crisp machine
    threshold for a behavioural review to read). Auto-disabled at
    `MinMatches = 1`, where it would be meaningless.
-5. **Fire** — `SendInput` press/release. The press waits a human reaction
+5. **Fire** — VHF HID report (`HidMouse = 1`, default when the driver is
+   installed) or `SendInput` press/release fallback. The press waits a human reaction
    draw (**mean `ReactionMs`, default 200 ms**, right-skewed: ~130–380 ms)
    from the moment the bot is both armed and seeing the target, plus
    `DelayMs` and `0..JitterMs`; the release holds a jittered **1–12 ms**
@@ -267,8 +271,11 @@ that ship with Windows 10/11), dead code stripped. You can rename the exe
 freely; nothing depends on its own name.
 
 The shipped exe was verified end-to-end under Wine: window discovery → colour
-sampling of the exact target pixel → hotkey toggle → `SendInput` fire → clean
-exit, repeated across multiple runs with zero failures or warnings.
+sampling of the exact target pixel → hotkey toggle → `SendInput` fallback
+fire → clean exit, repeated across multiple runs with zero failures or
+warnings. The default VHF HID input path (`hDevice != NULL`, real button
+reports, driver load/install) was verified on a real Windows 11 ARM64
+kernel — see [Residual tells](#residual-tells-the-honest-inventory).
 
 ### Reproducible builds
 
@@ -293,7 +300,7 @@ functionally identical but byte-different exes (different toolchains).
 
 | Detection surface | This bot |
 |---|---|
-| Kernel driver | **None** — pure usermode process |
+| Kernel driver | **Optional VHF virtual-HID mouse** — `driver/RazerVHid.sys` (KMDF + VHF, root-enumerated `ROOT\RAZERVHID\0000` with VHF child HID device). Enabled by default (`HidMouse = 1`) when `\\.\RazerVHid` is present; unsigned / test-signing, root-enumerated. With `HidMouse = 0` (or no driver installed) the bot is a pure user-mode process |
 | Process name | `Razer Synapse.exe` — the real Razer Synapse executable name; unsigned, with matching Razer Inc. / Razer Synapse metadata (see [Blending in](#blending-in-as-razer-synapse)) |
 | DLL injection into `valorant.exe` | **None** |
 | Handles into the game process (`OpenProcess`) | **Zero** — only `FindWindow` + `GetDC` on the HWND |
@@ -301,7 +308,7 @@ functionally identical but byte-different exes (different toolchains).
 | Named kernel objects | **None** — no mutex or other named object is left behind. The single-instance check walks a transient process snapshot and closes it immediately, so the kernel object namespace has zero entries from the bot |
 | Windows | Optional overlay (class `RazerSynapseOverlay`) and settings panel (class `RazerSynapseSettings`) — both empty-titled, tool windows, click-through/non-intrusive. With `ShowRaw = 1`, also a hidden raw-input diagnostic window (class `RazerSynapseRawInput`, never shown) |
 | Screen reads | One cached-DC GDI `BitBlt` of a 9×9 px region; **~25–45 Hz idle, ~60–125 Hz while armed, 1–4 ms only while firing/bursting** — jittered: no fixed-rate metronome; with a ~200 ms reaction draw the old ~1 kHz armed poll bought nothing. When disarmed or unfocused it only probes every ~180–260 ms (120–200 ms sleep unfocused) — hotkeys still polled every loop, no GDI traffic when nothing can fire. With no game window bound it sleeps 250–400 ms; when armed it occasionally pauses 80–120 ms (3% of iterations); thread priority drops to BELOW_NORMAL when idle, and the process priority class drops to BELOW_NORMAL too (NORMAL when it can fire). A jittered 1.2–2.2 s startup grace blocks firing right after launch. Identifier blobs are re-XORed with a per-run byte at startup (static scans see different blob bytes each launch), disarmed probes jitter the capture rect ±1 px, and the thread is pinned to a random CPU from the process affinity mask, hidden from debuggers via `NtSetInformationThread` (resolved by `GetProcAddress`, no ntdll import) and PEB `BeingDebugged`/`NtGlobalFlag` cleared, with a random Razer-like thread description, and 14 verified `NtSetInformationProcess` classes (Leniency 60, DebugFlags 31, DebugPort 7, DebugObjectHandle 30, BasePriority 5, PriorityBoost 22, DefaultHardErrorMode 12, BreakOnTermination 29, ImageFileName 27, AffinityMask 21, ExecuteFlags 34, IoPriority 33, AffinityUpdateMode 45, Cookie 36) plus 9 verified `NtSetInformationThread` classes (HideFromDebugger 17, BasePriority 3, PriorityBoost 14, AffinityMask 4, IdealProcessor 13, DynamicCodePolicy 48, AffinityUpdateMode 46, NameInfo 35, Instrumentation 47, PowerThrottling 38) via `NtSetInformationProcess`/`NtSetInformationThread` |
-| Input | `SendInput` + a private `WH_MOUSE_LL` hook installed **only for the duration of each injected batch** (a few ms) and then removed: no global hook exists between clicks, and while it does exist it is newest in the chain. Downstream consumers (game, overlays, any AC input monitor below the hook) see flags `0` / `dwExtraInfo = 0`, byte-identical to a generic USB mouse. Each press: a 1–2 count cursor micro-move, the press, and on release the opposite move (net zero). The headline residual tell is raw input's `hDevice == NULL` — the system's own injected stamp, erasable only by a driver (full inventory below) |
+| Input | **Default (VHF driver):** 3-byte `[buttons, dx, dy]` reports submitted to `\\.\RazerVHid` (`IOCTL 0x00222000`, echoed back on success) become genuine HID input through VHF: real raw-input `hDevice != NULL`, no `LLMHF_INJECTED`, no `WH_MOUSE_LL` hook, no `SendInput`, no `dwExtraInfo` tag. Verified on real Windows 11 kernel: `WM_INPUT hDevice=0x170083`, `usButtons=0x0001`/`0x0002`, `lastX=3`. Each press: a 1–2 count cursor micro-move, the press, and on release the opposite move (net zero). **Fallback (`HidMouse = 0` or no driver):** `SendInput` + a private `WH_MOUSE_LL` hook installed only for the duration of each injected batch (a few ms) and then removed — downstream sees flags `0` / `dwExtraInfo = 0`, but raw input's `hDevice == NULL` residual remains |
 | Console | None — GUI subsystem, no console window |
 
 Even the tool's identifier strings — the default target class
@@ -456,24 +463,27 @@ Process-level visibility is unavoidable for any user-mode tool.
 ### The threat model, stated plainly
 
 Vanguard checks **drivers, injected modules, and handles into the game
-process**. It does not meaningfully inspect other user-mode PEs on the
-system. This bot sits entirely outside those three surfaces: it loads no
-driver by default (only the opt-in `HidMouse = 1` path uses the VHF driver), injects nothing, and opens no handle into `valorant.exe` — it reads
-the composited screen through the window DC and writes clicks through
-`SendInput` behind a per-injection private mouse hook, exactly like every overlay, macro
-tool and remote-desktop client on your machine. The runtime surface backs this
-up: zero `OpenProcess`, zero thread enumeration, zero COM, zero registry, zero
-network, zero `RegisterHotKey`, zero `timeBeginPeriod`; the only `GetProcAddress` calls are `SetProcessDpiAwarenessContext`,
+process**. This bot injects nothing, opens no handle into `valorant.exe`, and
+reads the composited screen through the window DC. Clicks go through the
+bundled VHF virtual-HID driver by default (`HidMouse = 1`; the driver is
+optional — set `HidMouse = 0` or leave it uninstalled for pure user-mode
+`SendInput` behind a per-injection private mouse hook). The runtime surface
+is minimal: zero `OpenProcess`, zero thread enumeration, zero COM, zero
+registry, zero network, zero `RegisterHotKey`, zero `timeBeginPeriod`; the
+only `GetProcAddress` calls are `SetProcessDpiAwarenessContext`,
 `NtSetInformationProcess`, `NtSetInformationThread` and `SetThreadDescription`; the PE header fields
 (DllCharacteristics `0x8160`, COFF characteristics `0x0022`, linker version
-14.43) match an ordinary MSVC-linked GUI app.
+14.43) match an ordinary MSVC-linked GUI app. When the driver is active the
+only extra system object is the root-enumerated device `ROOT\RAZERVHID\0000`
+plus its VHF HID child, and the driver's user-mode interface `\\.\RazerVHid`.
 
 ## Full stealth mode
 
 Set `ShowOverlay = 0` **and** `ShowPanel = 0` in the ini. The process then has
 no visible window and no config file: just a double-clickable exe doing
-`BitBlt` + `SendInput` (behind its marker-stripping hook) on built-in
-defaults. That is the minimum-footprint configuration. (The panel can still be
+`BitBlt` + HID clicks (VHF driver when present, `SendInput` behind its
+marker-stripping hook otherwise) on built-in defaults. That is the
+minimum-footprint configuration. (The panel can still be
 summoned mid-game with its hotkey if you change your mind — hiding it never
 disarms the trigger.)
 
@@ -499,16 +509,20 @@ disarms the trigger.)
 
 ## Footguns (the honest ones)
 
-- `SendInput` marks input as *injected*, and this bot erases that mark
-  everywhere user mode can reach: a private `WH_MOUSE_LL` hook installed only
-  for the duration of each injected batch clears
-  `LLMHF_INJECTED` / `LLMHF_LOWER_IL_INJECTED` and zeroes its private
-  `dwExtraInfo` tag before any other hook or message consumer sees the event,
-  then removes itself.
-  What it cannot erase is `RAWINPUTHEADER.hDevice == NULL` — the raw-input
-  layer's own injected stamp. Giving injected events a real device handle
-  needs a virtual driver, which is a *bigger* detection surface than the
-  field. Set `HideInjected = 0` to restore the raw `SendInput` marks (e.g.
+- **With the VHF driver active (`HidMouse = 1`, default when installed)**
+  clicks are genuine HID input: raw input reports a non-NULL `hDevice`, no
+  `LLMHF_INJECTED`, no `dwExtraInfo`, no `SendInput`, no `WH_MOUSE_LL` hook.
+  The trade is the kernel driver itself: `RazerVHid.sys` is unsigned
+  (test-signing), root-enumerated `ROOT\RAZERVHID\0000` with a VHF child HID
+  device, and is visible to any kernel-side anti-cheat that enumerates
+  drivers/devices.
+  **In the user-mode fallback (`HidMouse = 0` or no driver)** the bot uses
+  `SendInput`: a private `WH_MOUSE_LL` hook installed only for the duration
+  of each injected batch clears `LLMHF_INJECTED` / `LLMHF_LOWER_IL_INJECTED`
+  and zeroes its private `dwExtraInfo` tag before any other hook or message
+  consumer sees the event, then removes itself. What it cannot erase is
+  `RAWINPUTHEADER.hDevice == NULL` — the raw-input layer's own injected
+  stamp. Set `HideInjected = 0` to restore the raw `SendInput` marks (e.g.
   when debugging with an external raw-input tool), and `ShowRaw = 1` to watch
   the raw stream from the bot's own log.
 - Pixel reading only works while the game renders to a DWM-composited
