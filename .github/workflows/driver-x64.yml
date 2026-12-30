@@ -21,10 +21,10 @@ jobs:
       - name: Secure Boot is on (test-signing path)
         shell: pwsh
         run: |
-          Import-Module ComputerManagement -ErrorAction Stop
-          $sb = Confirm-SecureBootUEPS
+          # Confirm-SecureBootUEPS is a Windows PowerShell 5.1 cmdlet only.
+          $sb = & powershell.exe -NoProfile -Command "Confirm-SecureBootUEPS"
           Write-Host "SecureBoot: $sb"
-          if (-not $sb) { throw "expected Secure Boot ON on windows-latest" }
+          if ($sb -ne "True") { throw "expected Secure Boot ON on windows-latest" }
 
       - name: Download Zig 0.14.1 + WDK/SDK NuGet packages
         shell: pwsh
