@@ -22,7 +22,7 @@ jobs:
         shell: pwsh
         run: |
           # Confirm-SecureBootUEPS is a Windows PowerShell 5.1 cmdlet only.
-          $sb = & powershell.exe -NoProfile -Command "Confirm-SecureBootUEPS"
+          $sb = & powershell.exe -NoProfile -Command "Import-Module ComputerManagement; Confirm-SecureBootUEPS"
           Write-Host "SecureBoot: $sb"
           if ($sb -ne "True") { throw "expected Secure Boot ON on windows-latest" }
 
