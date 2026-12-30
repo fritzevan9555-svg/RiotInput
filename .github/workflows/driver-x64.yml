@@ -111,21 +111,28 @@ jobs:
         if: always()
         shell: pwsh
         run: |
+          function Run-WithTimeout([string]$file, [string[]]$args, [int]$secs) {
+            $p = Start-Process -FilePath $file -ArgumentList $args -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\out.txt" -RedirectStandardError "$env:RUNNER_TEMP\err.txt"
+            if (-not $p.WaitForExit($secs * 1000)) { $p.Kill(); Write-Host "$file timed out after ${secs}s" }
+            Get-Content "$env:RUNNER_TEMP\out.txt" -ErrorAction SilentlyContinue | Out-Host
+            Get-Content "$env:RUNNER_TEMP\err.txt" -ErrorAction SilentlyContinue | Out-Host
+          }
           $cc = "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl"
           Write-Host "LastBugCheck: $((Get-ItemProperty $cc -Name LastBugCheck -ErrorAction SilentlyContinue).LastBugCheck)"
-          Get-ItemProperty $cc -ErrorAction SilentlyContinue | Format-List | Out-Host
-          sc.exe query RazerSynapseHid | Out-Host
-          Get-WinEvent -LogName System -MaxEvents 12 -ErrorAction SilentlyContinue | Format-Table TimeCreated, Id, ProviderName, Message -AutoSize | Out-Host
-          Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like "*1532*" -or $_.InstanceId -like "ROOT\*" } | Format-Table InstanceId, Status, Class -AutoSize | Out-Host
+          Run-WithTimeout "sc.exe" @("query", "RazerSynapseHid") 15
+          Run-WithTimeout "pnputil.exe" @("/enum-devices", "/connected", "/class", "HIDClass") 30
+          Run-WithTimeout "wevtutil.exe" @("qe", "System", "/q:*[System[EventID=1001 or EventID=41 or EventID=7000 or EventID=7001]]", "/f:text", "/c:5") 30
 
       - name: Prove it loads
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $dev = Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like "ROOT\USB\VID_1532&PID_006E\*" }
-          if (-not $dev) { throw "ROOT\USB\VID_1532&PID_006E device not present" }
-          Write-Host "device: $($dev.InstanceId) status=$($dev.Status)"
-          if ($dev.Status -ne "OK") { throw "device status $($dev.Status)" }
+          $p = Start-Process pnputil.exe -ArgumentList "/enum-devices", "/connected", "/class", "HIDClass" -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\dev.txt"
+          if (-not $p.WaitForExit(30000)) { $p.Kill(); throw "pnputil /enum-devices timed out" }
+          $txt = Get-Content "$env:RUNNER_TEMP\dev.txt" -Raw
+          Write-Host $txt
+          if ($txt -notmatch "ROOT\\USB\\VID_1532&PID_006E") { throw "ROOT\USB\VID_1532&PID_006E device not present" }
+          if ($txt -notmatch "Status:\s+Started") { throw "device not Started" }
           $svc = sc.exe query RazerSynapseHid
           $svc | Out-Host
           if ($svc -notmatch "RUNNING") { throw "service not RUNNING" }
