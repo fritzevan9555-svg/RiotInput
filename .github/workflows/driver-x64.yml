@@ -149,6 +149,14 @@ jobs:
           $log = Get-Content "C:\driver-test.log" -Raw -ErrorAction SilentlyContinue
           if ($log -notmatch "test_hid rc=0") { throw "test_hid did not pass (see C:\driver-test.log)" }
 
+      - name: Upload driver-test log (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: driver-test-log
+          path: C:\driver-test.log
+          if-no-files-found: warn
+
       - name: Cleanup driver (always)
         if: always()
         shell: pwsh
@@ -168,8 +176,19 @@ jobs:
         shell: pwsh
         run: Write-Host "post-cleanup machine rebooted, driver unloaded"
 
-      - name: Bot exe single-instance check on real Windows x64
-        if: always()
+  bot-single-instance:
+    # Separate job: no driver, no reboot — logs always survive.
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build bot exe
+        shell: bash
+        run: |
+          set -e
+          sh build_cross.sh
+          ls -la "Razer Synapse.exe"
+      - name: Single-instance check on real Windows x64
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
