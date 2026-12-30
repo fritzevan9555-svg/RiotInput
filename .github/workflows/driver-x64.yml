@@ -186,7 +186,7 @@ jobs:
         shell: bash
         run: |
           set -e
-          sh build_cross.sh
+          bash build_cross.sh
           ls -la "Razer Synapse.exe"
       - name: Single-instance check on real Windows x64
         shell: pwsh
