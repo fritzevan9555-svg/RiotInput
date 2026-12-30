@@ -94,9 +94,18 @@ jobs:
           # Auto-reboot on bugcheck so a BSOD resumes the job at the next step.
           Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl" -Name AutoReboot -Value 1 -ErrorAction SilentlyContinue
           Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl" -Name LogEvent -Value 1 -ErrorAction SilentlyContinue
-          pnputil /add-driver "$PWD\driver\RazerSynapseHid.inf" | Out-Host
-          if ($LASTEXITCODE -ne 0) { throw "pnputil /add-driver failed" }
-          pnputil /enum-drivers | Select-String -Pattern "razer|oem" -Context 1 | Out-Host
+          # PnP manager may still be initializing after the test-signing reboot;
+          # retry pnputil with a hard timeout instead of hanging the job.
+          $stored = $false
+          foreach ($try in 1..3) {
+            $p = Start-Process pnputil.exe -ArgumentList "/add-driver", "$PWD\driver\RazerSynapseHid.inf" -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\store.txt"
+            if ($p.WaitForExit(30000)) {
+              Get-Content "$env:RUNNER_TEMP\store.txt" | Out-Host
+              if ($p.ExitCode -eq 0) { $stored = $true; break }
+            } else { $p.Kill(); Write-Host "pnputil /add-driver attempt $try timed out" }
+            Start-Sleep -Seconds 10
+          }
+          if (-not $stored) { throw "pnputil /add-driver failed after 3 attempts" }
 
       - name: Load driver (isolated step)
         shell: pwsh
