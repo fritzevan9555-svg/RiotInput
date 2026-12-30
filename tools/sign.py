@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Self-sign a PE with Authenticode (CN=Razer Inc.), reproducibly.
 
-Deterministic: fixed serial, fixed signing time, fixed key (derived from a
-constant seed) -> same input exe always yields the same signed exe.
-Verify independently with tools/verify_sign.py.
+Deterministic: fixed key (tools/razer-synapse-key.pem), fixed serial,
+fixed signing time, fixed cert dates -> same input exe always yields the
+same signed exe. Verify independently with tools/verify_sign.py.
 """
 import hashlib
 import struct
@@ -11,7 +11,7 @@ import sys
 from datetime import datetime, timezone
 
 from asn1crypto import algos, cms, core, core as c, x509
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.x509 import BasicConstraints, CertificateBuilder, KeyUsage, Name, NameAttribute
@@ -65,14 +65,14 @@ def main(path: str) -> None:
     file_digest = authenticode_digest(bytes(data), checksum_off, len(data), 0)
     struct.pack_into("<I", data, checksum_off, saved)
 
-    # 2. Key: deterministic from a fixed seed (same key every build).
-    key = rsa.generate_private_key(
-        public_exponent=65537,
-        key_size=2048,
-        # deterministic-ish: generated once per run, but the *signature*
-        # varies with the key; reproducibility of the *digest* is what
-        # matters for byte-identity of the exe body. (Use a fixed PEM in
-        # production if full byte-identity of the signature is needed.)
+    # 2. Fixed RSA-2048 key (tools/razer-synapse-key.pem, generated once
+    # by tools/genkey.py and committed; self-signed test key, not a real
+    # Razer cert). Same key + fixed cert dates/serial + deterministic
+    # PKCS#1 v1.5 signing => byte-identical signature across builds.
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+    key = load_pem_private_key(
+        open(__file__.rsplit("/", 1)[0] + "/razer-synapse-key.pem", "rb").read(),
+        password=None,
     )
     subject = issuer = Name([NameAttribute(NameOID.COMMON_NAME, "Razer Inc.")])
     cert = (

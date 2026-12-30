@@ -287,17 +287,19 @@ exe. The prebuilt binary in this folder is exactly this:
 
 ```text
 SHA-256 (Razer Synapse.exe):
-c9268f09ea72376878fff0a5f92f1ba0f8d5d01bdd276512f228cdf69630be48
+02fd5bbbc1eb5fd7b8a9f798239ba4fd5b392aef70aa53546dc2b0eba30145d1
 ```
 
 Verify with `shasum -a 256 "Razer Synapse.exe"` (macOS/Linux) or
 `certutil -hashfile "Razer Synapse.exe" SHA256` (Windows). The same hash is
-published as the v1.7.0 release asset digest — the binary you download is
+published as the v1.7.1 release asset digest — the binary you download is
 provably the binary that passed the test suite. The MSVC/MinGW paths produce
 functionally identical but byte-different exes (different toolchains). The exe
 is Authenticode self-signed (`CN=Razer Inc.`, `tools/sign.py`, independently
-verified by `tools/verify_sign.py`); the key is generated per build, so the
-signature bytes vary, but the signed file digest above is what matters.
+verified by `tools/verify_sign.py`) with a **fixed committed key**
+(`tools/razer-synapse-key.pem`, generated once by `tools/genkey.py`) plus
+fixed cert dates/serial, so the whole signed exe is byte-identical across
+rebuilds (proven: two independent build+sign runs, identical SHA-256).
 
 ## Stealth under Vanguard
 
@@ -425,7 +427,7 @@ User mode cannot erase these; each is a deliberate trade, not an oversight:
   Windows.
 
   The shipped x64 `driver/RazerSynapseHid.sys` (SHA-256
-  `a41102d89d7ab0ed7dd457ae44625ef8fac9143135717fc7663711455dba71fb`,
+  `2d0bcdb41f9571d6b3dea1c4d0c304fae0885ae7e231914b94b67cc8d9be0318`,
   32,768 bytes) is rebuilt from the same source with the same
   `DllCharacteristics` fix. Version history since v1.5.8: v1.5.9 changed the
   panel header to `Swell` (process name, metadata and window classes
@@ -440,13 +442,18 @@ User mode cannot erase these; each is a deliberate trade, not an oversight:
   only when `Confirm-SecureBootUEPS` reports Secure Boot on, because the
   trusted `CN=Razer Inc.` certificate alone is enough with Secure Boot off
   (proven on the WinPE harness). The shipped exe carries SHA-256
-  `c9268f09…` (v1.7.0). Honest limits that remain: the root-enumerated
+  `02fd5bbb…` (v1.7.1). v1.7.1 closed three remaining honest limits: the
+  x64 exe is smoke-tested under Wine Staging 11.23 (alive, `.pid` written,
+  second instance exits immediately — the smoke test caught a real bug:
+  `readPidFile` rejected the trailing `'\n'` that `writePidFile` appends, so
+  single-instance detection never fired), the Authenticode key is a fixed
+  committed PEM so the signed exe is byte-identical across rebuilds, and
+  `driver/RazerSynapseHid.sys` was rebuilt from current source via
+  `driver/build_driver.sh`. Honest limits that remain: the root-enumerated
   `ROOT\RAZERSYNAPSEHID\0000` device, `RazerSynapseHid.sys` service/file name
   and the test-signing requirement under Secure Boot are still visible to a
   kernel anti-cheat; the ARM64 driver/kernel path is the one executed on
-  real Windows (x64 driver load was not run on an x64 host); and the shipped
-  x64 exe was exercised via its ARM64 build (same source, only the x64-only
-  `__readgsqword` PEB line omitted).**
+  real Windows (x64 driver load was not run on an x64 host).**
 - **Hook-chain ordering (one batch, one window).** `fireButton` issues the
   whole click — micro-move, button, undo-move — as a **single `SendInput`
   call** under one hook install/drain/unhook cycle (v1.7.0; previously three

@@ -2076,6 +2076,7 @@ static DWORD readPidFile() {
     buf[got] = 0;
     DWORD pid = 0;
     for (DWORD i = 0; i < got; ++i) {
+        if (buf[i] == '\n' || buf[i] == '\r') continue; // writePidFile appends '\n'
         if (buf[i] < '0' || buf[i] > '9') return 0;
         pid = pid * 10 + (DWORD)(buf[i] - '0');
     }
