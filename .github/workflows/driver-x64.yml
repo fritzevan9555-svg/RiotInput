@@ -166,9 +166,10 @@ jobs:
       - name: Post-cleanup (always)
         if: always()
         shell: pwsh
-        run: Write-Host "post-cleanup: machine rebooted, driver unloaded"
+        run: Write-Host "post-cleanup machine rebooted, driver unloaded"
 
       - name: Bot exe single-instance check on real Windows x64
+        if: always()
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
