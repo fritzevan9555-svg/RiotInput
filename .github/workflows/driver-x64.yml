@@ -18,15 +18,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Secure Boot is on (test-signing path)
+      - name: Report Secure Boot state
         shell: pwsh
         run: |
           # Confirm-SecureBootUEPS needs the ComputerManagement module, which
           # the windows-latest image does not ship; read the registry state.
+          # windows-latest ships Secure Boot OFF (Azure runner images), so
+          # this is informational only: test-signing is enabled + rebooted
+          # anyway below, to exercise the Secure-Boot flow.
           $sb = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State" `
               -Name UEFISecureBootEnabled -ErrorAction Stop).UEFISecureBootEnabled
-          Write-Host "SecureBoot: $sb"
-          if ($sb -ne 1) { throw "expected Secure Boot ON on windows-latest" }
+          Write-Host "SecureBoot: $sb (0 = off on this runner image)"
 
       - name: Download Zig 0.14.1 + WDK/SDK NuGet packages
         shell: pwsh
