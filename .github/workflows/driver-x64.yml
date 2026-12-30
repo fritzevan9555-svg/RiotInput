@@ -91,16 +91,26 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          pnputil /add-driver driver/RazerSynapseHid.inf /install | Out-Host
-          $dev = Get-PnpDevice -Class HIDClass | Where-Object { $_.InstanceId -like "ROOT\USB\VID_1532&PID_006E\*" }
+          function Run-WithTimeout([string]$file, [string[]]$args, [int]$secs) {
+            $p = Start-Process -FilePath $file -ArgumentList $args -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\out.txt" -RedirectStandardError "$env:RUNNER_TEMP\err.txt"
+            if (-not $p.WaitForExit($secs * 1000)) { $p.Kill(); throw "$file timed out after ${secs}s" }
+            Get-Content "$env:RUNNER_TEMP\out.txt" -ErrorAction SilentlyContinue | Out-Host
+            Get-Content "$env:RUNNER_TEMP\err.txt" -ErrorAction SilentlyContinue | Out-Host
+            return $p.ExitCode
+          }
+          $rc = Run-WithTimeout "pnputil.exe" @("/add-driver", "$PWD\driver\RazerSynapseHid.inf", "/install") 120
+          Write-Host "pnputil exit: $rc"
+          Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like "*1532*" -or $_.InstanceId -like "ROOT\*" } | Format-Table InstanceId, Status, Class -AutoSize | Out-Host
+          pnputil /enum-drivers | Select-String -Pattern "razer|oem" -Context 1 | Out-Host
+          $dev = Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like "ROOT\USB\VID_1532&PID_006E\*" }
           if (-not $dev) { throw "ROOT\USB\VID_1532&PID_006E device not present" }
           Write-Host "device: $($dev.InstanceId) status=$($dev.Status)"
           if ($dev.Status -ne "OK") { throw "device status $($dev.Status)" }
           $svc = sc.exe query RazerSynapseHid
           $svc | Out-Host
           if ($svc -notmatch "RUNNING") { throw "service not RUNNING" }
-          & .\driver\test_hid.exe
-          if ($LASTEXITCODE -ne 0) { throw "test_hid failed" }
+          $rc = Run-WithTimeout "$PWD\driver\test_hid.exe" @() 30
+          if ($rc -ne 0) { throw "test_hid failed rc=$rc" }
 
       - name: Bot exe single-instance check on real Windows x64
         shell: pwsh
