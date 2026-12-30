@@ -14,7 +14,7 @@ on:
 jobs:
   x64-driver-load:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -98,8 +98,10 @@ jobs:
             Get-Content "$env:RUNNER_TEMP\err.txt" -ErrorAction SilentlyContinue | Out-Host
             return $p.ExitCode
           }
-          $rc = Run-WithTimeout "pnputil.exe" @("/add-driver", "$PWD\driver\RazerSynapseHid.inf", "/install") 120
+          $rc = Run-WithTimeout "pnputil.exe" @("/add-driver", "$PWD\driver\RazerSynapseHid.inf", "/install") 60
           Write-Host "pnputil exit: $rc"
+          sc.exe query RazerSynapseHid | Out-Host
+          Get-WinEvent -LogName System -MaxEvents 10 -ErrorAction SilentlyContinue | Format-Table TimeCreated, Id, ProviderName, Message -AutoSize | Out-Host
           Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like "*1532*" -or $_.InstanceId -like "ROOT\*" } | Format-Table InstanceId, Status, Class -AutoSize | Out-Host
           pnputil /enum-drivers | Select-String -Pattern "razer|oem" -Context 1 | Out-Host
           $dev = Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like "ROOT\USB\VID_1532&PID_006E\*" }
@@ -111,6 +113,14 @@ jobs:
           if ($svc -notmatch "RUNNING") { throw "service not RUNNING" }
           $rc = Run-WithTimeout "$PWD\driver\test_hid.exe" @() 30
           if ($rc -ne 0) { throw "test_hid failed rc=$rc" }
+
+      - name: Cleanup driver (always)
+        if: always()
+        shell: pwsh
+        run: |
+          sc.exe stop RazerSynapseHid | Out-Host
+          sc.exe delete RazerSynapseHid | Out-Host
+          Get-Process pnputil, test_hid -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
       - name: Bot exe single-instance check on real Windows x64
         shell: pwsh
