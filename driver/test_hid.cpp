@@ -14,11 +14,18 @@ int main() {
                (unsigned long)GetLastError());
         return 1;
     }
+    // VhfReadReportSubmit can spin until the VHF child device has
+    // finished starting (hidclass/mouclass bound); settle first, retry.
+    Sleep(5000);
     unsigned char rep[3] = {1, 3, 0}; // left button down, dx=3, dy=0
     unsigned char out[3] = {};
     DWORD ret = 0;
-    BOOL ok = DeviceIoControl(h, 0x00222000u, rep, sizeof(rep), out, sizeof(out),
-                              &ret, nullptr);
+    BOOL ok = FALSE;
+    for (int attempt = 0; attempt < 5 && (!ok || ret != 3); ++attempt) {
+        ok = DeviceIoControl(h, 0x00222000u, rep, sizeof(rep), out, sizeof(out),
+                             &ret, nullptr);
+        if (!ok || ret != 3) Sleep(2000);
+    }
     if (!ok || ret != 3) {
         printf("FAIL: DeviceIoControl ok=%d ret=%lu gle=%lu\n", (int)ok,
                (unsigned long)ret, (unsigned long)GetLastError());
