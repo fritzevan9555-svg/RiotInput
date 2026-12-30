@@ -87,23 +87,41 @@ jobs:
         shell: pwsh
         run: Start-Sleep -Seconds 2
 
-      - name: Install driver and prove it loads
+      - name: Store driver (no load)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          function Run-WithTimeout([string]$file, [string[]]$args, [int]$secs) {
-            $p = Start-Process -FilePath $file -ArgumentList $args -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\out.txt" -RedirectStandardError "$env:RUNNER_TEMP\err.txt"
-            if (-not $p.WaitForExit($secs * 1000)) { $p.Kill(); throw "$file timed out after ${secs}s" }
-            Get-Content "$env:RUNNER_TEMP\out.txt" -ErrorAction SilentlyContinue | Out-Host
-            Get-Content "$env:RUNNER_TEMP\err.txt" -ErrorAction SilentlyContinue | Out-Host
-            return $p.ExitCode
-          }
-          $rc = Run-WithTimeout "pnputil.exe" @("/add-driver", "$PWD\driver\RazerSynapseHid.inf", "/install") 60
-          Write-Host "pnputil exit: $rc"
-          sc.exe query RazerSynapseHid | Out-Host
-          Get-WinEvent -LogName System -MaxEvents 10 -ErrorAction SilentlyContinue | Format-Table TimeCreated, Id, ProviderName, Message -AutoSize | Out-Host
-          Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like "*1532*" -or $_.InstanceId -like "ROOT\*" } | Format-Table InstanceId, Status, Class -AutoSize | Out-Host
+          # Auto-reboot on bugcheck so a BSOD resumes the job at the next step.
+          Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl" -Name AutoReboot -Value 1 -ErrorAction SilentlyContinue
+          Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl" -Name LogEvent -Value 1 -ErrorAction SilentlyContinue
+          pnputil /add-driver "$PWD\driver\RazerSynapseHid.inf" | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "pnputil /add-driver failed" }
           pnputil /enum-drivers | Select-String -Pattern "razer|oem" -Context 1 | Out-Host
+
+      - name: Load driver (isolated step)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $p = Start-Process pnputil.exe -ArgumentList "/add-driver", "$PWD\driver\RazerSynapseHid.inf", "/install" -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\out.txt" -RedirectStandardError "$env:RUNNER_TEMP\err.txt"
+          if (-not $p.WaitForExit(30000)) { $p.Kill(); Write-Host "pnputil /install timed out (hung load?)" }
+          Get-Content "$env:RUNNER_TEMP\out.txt" -ErrorAction SilentlyContinue | Out-Host
+          Get-Content "$env:RUNNER_TEMP\err.txt" -ErrorAction SilentlyContinue | Out-Host
+
+      - name: Bugcheck / load diagnostics (always)
+        if: always()
+        shell: pwsh
+        run: |
+          $cc = "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl"
+          Write-Host "LastBugCheck: $((Get-ItemProperty $cc -Name LastBugCheck -ErrorAction SilentlyContinue).LastBugCheck)"
+          Get-ItemProperty $cc -ErrorAction SilentlyContinue | Format-List | Out-Host
+          sc.exe query RazerSynapseHid | Out-Host
+          Get-WinEvent -LogName System -MaxEvents 12 -ErrorAction SilentlyContinue | Format-Table TimeCreated, Id, ProviderName, Message -AutoSize | Out-Host
+          Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like "*1532*" -or $_.InstanceId -like "ROOT\*" } | Format-Table InstanceId, Status, Class -AutoSize | Out-Host
+
+      - name: Prove it loads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
           $dev = Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like "ROOT\USB\VID_1532&PID_006E\*" }
           if (-not $dev) { throw "ROOT\USB\VID_1532&PID_006E device not present" }
           Write-Host "device: $($dev.InstanceId) status=$($dev.Status)"
@@ -111,8 +129,9 @@ jobs:
           $svc = sc.exe query RazerSynapseHid
           $svc | Out-Host
           if ($svc -notmatch "RUNNING") { throw "service not RUNNING" }
-          $rc = Run-WithTimeout "$PWD\driver\test_hid.exe" @() 30
-          if ($rc -ne 0) { throw "test_hid failed rc=$rc" }
+          $p = Start-Process "$PWD\driver\test_hid.exe" -PassThru -NoNewWindow
+          if (-not $p.WaitForExit(30000)) { $p.Kill(); throw "test_hid timed out" }
+          if ($p.ExitCode -ne 0) { throw "test_hid failed rc=$($p.ExitCode)" }
 
       - name: Cleanup driver (always)
         if: always()
