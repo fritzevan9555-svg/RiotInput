@@ -152,8 +152,11 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          sc.exe stop RazerSynapseHid | Out-Host
-          sc.exe delete RazerSynapseHid | Out-Host
+          foreach ($a in @(@("stop", "RazerSynapseHid"), @("delete", "RazerSynapseHid"))) {
+            $p = Start-Process sc.exe -ArgumentList $a -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\sc.txt"
+            if (-not $p.WaitForExit(15000)) { $p.Kill(); Write-Host "sc $($a[0]) timed out" }
+            Get-Content "$env:RUNNER_TEMP\sc.txt" -ErrorAction SilentlyContinue | Out-Host
+          }
           Get-Process pnputil, test_hid -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
       - name: Bot exe single-instance check on real Windows x64
