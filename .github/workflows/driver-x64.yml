@@ -150,8 +150,31 @@ jobs:
           $rc = Run-WithTimeout "sc.exe" @("query", "RazerSynapseHid") 15
           $svc = Get-Content "$env:RUNNER_TEMP\out.txt" -Raw
           if ($svc -notmatch "RUNNING") { throw "service not RUNNING" }
-          $rc = Run-WithTimeout "$PWD\driver\test_hid.exe" @() 30
-          if ($rc -ne 0) { throw "test_hid failed rc=$rc" }
+
+      - name: IOCTL round-trip (test_hid)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $p = Start-Process "$PWD\driver\test_hid.exe" -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\hid.txt" -RedirectStandardError "$env:RUNNER_TEMP\hiderr.txt"
+          if (-not $p.WaitForExit(30000)) { $p.Kill(); throw "test_hid timed out (kernel hang in DeviceIoControl?)" }
+          Get-Content "$env:RUNNER_TEMP\hid.txt" | Out-Host
+          Get-Content "$env:RUNNER_TEMP\hiderr.txt" | Out-Host
+          if ($p.ExitCode -ne 0) { throw "test_hid failed rc=$($p.ExitCode)" }
+
+      - name: Reboot after test_hid (always)
+        if: always()
+        shell: pwsh
+        run: |
+          Write-Host "LastBugCheck: $((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' -Name LastBugCheck -ErrorAction SilentlyContinue).LastBugCheck)"
+          shutdown /r /t 5
+
+      - name: Post-test_hid bugcheck (always)
+        if: always()
+        shell: pwsh
+        run: |
+          $cc = "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl"
+          Write-Host "LastBugCheck after reboot: $((Get-ItemProperty $cc -Name LastBugCheck -ErrorAction SilentlyContinue).LastBugCheck)"
+          Get-ItemProperty $cc -ErrorAction SilentlyContinue | Format-List | Out-Host
 
       - name: Cleanup driver (always)
         if: always()
