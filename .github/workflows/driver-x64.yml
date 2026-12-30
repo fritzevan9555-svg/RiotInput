@@ -1,4 +1,5 @@
 name: driver-x64
+# Re-triggered 2026-12-31 after a runner-assignment failure.
 # Real x64 Windows host (GitHub windows-latest: Secure Boot on, admin).
 # Builds driver/RazerSynapseHid.sys with Zig + WDK NuGet packages, signs it,
 # enables test-signing (Secure Boot is on), reboots, installs the driver and
