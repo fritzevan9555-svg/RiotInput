@@ -133,17 +133,22 @@ RazerVhidEvtDeviceAdd(
     vhf.ProductID = 0x006E;     // DeathAdder Essential (real Razer PID)
     vhf.VersionNumber = 0x0110;
 
+    DbgPrint("[RazerSynapseHid] DeviceAdd: VhfCreate\n");
     status = VhfCreate(&vhf, &ctx->VhfHandle);
     if (!NT_SUCCESS(status)) {
+        DbgPrint("[RazerSynapseHid] VhfCreate failed 0x%08X\n", status);
         ctx->VhfHandle = NULL;
         return status;
     }
+    DbgPrint("[RazerSynapseHid] DeviceAdd: VhfStart\n");
     status = VhfStart(ctx->VhfHandle);
     if (!NT_SUCCESS(status)) {
+        DbgPrint("[RazerSynapseHid] VhfStart failed 0x%08X\n", status);
         VhfDelete(ctx->VhfHandle, TRUE);
         ctx->VhfHandle = NULL;
         return status;
     }
+    DbgPrint("[RazerSynapseHid] DeviceAdd: started\n");
     return STATUS_SUCCESS;
 }
 
@@ -179,7 +184,9 @@ RazerVhidEvtIoDeviceControl(
             pkt.reportBuffer = (PUCHAR)buf;
             pkt.reportBufferLen = VHID_REPORT_LEN;
             pkt.reportId = 0;
+            DbgPrint("[RazerSynapseHid] IOCTL submit begin\n");
             status = VhfReadReportSubmit(ctx->VhfHandle, &pkt);
+            DbgPrint("[RazerSynapseHid] IOCTL submit end 0x%08X\n", status);
             if (NT_SUCCESS(status) && OutputBufferLength >= VHID_REPORT_LEN) {
                 // Echo the report into the output buffer (it was zeroed by
                 // the METHOD_BUFFERED copy-in otherwise): callers that read
