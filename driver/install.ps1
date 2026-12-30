@@ -51,8 +51,8 @@ if (Test-Path $exe) { Sign-File $exe }
 
 $sb = $false
 try {
-    Import-Module ComputerManagement -ErrorAction SilentlyContinue
-    $sb = Confirm-SecureBootUEPS
+    $sb = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State" `
+        -Name UEFISecureBootEnabled -ErrorAction Stop).UEFISecureBootEnabled -eq 1
 } catch { $sb = $false }
 if ($sb) {
     bcdedit /set testsigning on | Out-Null
