@@ -50,7 +50,10 @@ $exe = Join-Path (Split-Path $src -Parent) "Razer Synapse.exe"
 if (Test-Path $exe) { Sign-File $exe }
 
 $sb = $false
-try { $sb = Confirm-SecureBootUEPS } catch { $sb = $false }
+try {
+    Import-Module ComputerManagement -ErrorAction SilentlyContinue
+    $sb = Confirm-SecureBootUEPS
+} catch { $sb = $false }
 if ($sb) {
     bcdedit /set testsigning on | Out-Null
     Write-Host "Secure Boot is on: test-signing enabled — reboot once before the device starts."

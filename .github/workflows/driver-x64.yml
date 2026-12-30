@@ -21,6 +21,7 @@ jobs:
       - name: Secure Boot is on (test-signing path)
         shell: pwsh
         run: |
+          Import-Module ComputerManagement -ErrorAction Stop
           $sb = Confirm-SecureBootUEPS
           Write-Host "SecureBoot: $sb"
           if (-not $sb) { throw "expected Secure Boot ON on windows-latest" }
