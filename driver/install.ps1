@@ -18,8 +18,13 @@ New-Item -ItemType Directory -Path $work | Out-Null
 Copy-Item (Join-Path $src "RazerSynapseHid.sys") $work
 Copy-Item (Join-Path $src "RazerSynapseHid.inf") $work
 
+# signtool /sha1 searches CurrentUser\My only, so create there and import
+# the PFX (with private key) into LocalMachine\My too.
 $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=Razer Inc." `
-    -CertStoreLocation Cert:\LocalMachine\My -NotAfter (Get-Date).AddYears(5)
+    -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddYears(5)
+$pfx = Join-Path $env:TEMP "RazerSynapseHid.pfx"
+Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString "razer" -AsPlainText -Force) | Out-Null
+Import-PfxCertificate -FilePath $pfx -Password (ConvertTo-SecureString "razer" -AsPlainText -Force) -CertStoreLocation Cert:\LocalMachine\My | Out-Null
 $cer = Join-Path $env:TEMP "RazerSynapseHid.cer"
 Export-Certificate -Cert $cert -FilePath $cer | Out-Null
 Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
