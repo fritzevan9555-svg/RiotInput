@@ -1,4 +1,4 @@
-// RazerVHid.c — minimal VHF HID-source mouse driver for the triggerbot.
+// RazerSynapseHid.c — minimal VHF HID-source mouse driver for the triggerbot.
 //
 // Presents a plain 3-button relative mouse to Windows as a HID device, so
 // clicks/moves sent by the bot arrive in the game as REAL hardware input:
@@ -9,7 +9,7 @@
 // KMDF function driver + Virtual HID Framework (vhf.sys lower filter).
 // Built with zig + WDK headers (see build_driver.sh).
 //
-// User-mode interface: CreateFile("\\\\.\\RazerVHid") then
+// User-mode interface: CreateFile("\\\\.\\RazerSynapseHid") then
 // DeviceIoControl(IOCTL_VHID_SUBMIT, 3-byte report) -> VhfReadReportSubmit.
 
 #define _AMD64_ 1
@@ -96,7 +96,7 @@ RazerVhidEvtDeviceAdd(
     UNREFERENCED_PARAMETER(Driver);
 
     {
-        DECLARE_CONST_UNICODE_STRING(devName, L"\\Device\\RazerVHid");
+        DECLARE_CONST_UNICODE_STRING(devName, L"\\Device\\RazerSynapseHid");
         DECLARE_CONST_UNICODE_STRING(sddl,
             L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;WD)");
         status = WdfDeviceInitAssignName(DeviceInit, &devName);
@@ -115,7 +115,7 @@ RazerVhidEvtDeviceAdd(
     ctx->VhfHandle = NULL;
 
     {
-        DECLARE_CONST_UNICODE_STRING(symLink, L"\\DosDevices\\RazerVHid");
+        DECLARE_CONST_UNICODE_STRING(symLink, L"\\DosDevices\\RazerSynapseHid");
         status = WdfDeviceCreateSymbolicLink(device, &symLink);
         if (!NT_SUCCESS(status)) return status;
     }

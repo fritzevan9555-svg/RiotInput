@@ -139,8 +139,8 @@ struct Config {
     bool microMove = true;   // 1 = 1-2 count cursor micro-move before each press
                              // (undone on release, net zero — real hands never
                              // click from a perfectly motionless cursor)
-    bool hidMouse = true;    // 1 = route clicks through the RazerVHid virtual
-                             // HID mouse driver (driver/RazerVHid.sys): real
+    bool hidMouse = true;    // 1 = route clicks through the RazerSynapseHid virtual
+                             // HID mouse driver (driver/RazerSynapseHid.sys): real
                              // hDevice, no LLMHF_INJECTED, no LL hook at all.
                              // Falls back to SendInput if the driver is absent.
 
@@ -830,11 +830,16 @@ static bool hookBegin() {
     return true;
 }
 
-static bool hookSend(INPUT& in) {
+static bool hookSendBatch(INPUT* arr, UINT n) {
+    // ONE SendInput for the whole batch (micro-move + button + undo): the
+    // hook is installed once, drains once, and is removed once. Three
+    // separate SendInput calls meant three install/drain cycles and a
+    // 3x longer window for another consumer to install a hook above
+    // ours mid-batch and see the injected flags.
     if (g_llHook) InterlockedIncrement(&g_hookPending);
-    const UINT r = SendInput(1, &in, sizeof(INPUT));
-    if (g_llHook && r != 1) InterlockedDecrement(&g_hookPending);
-    return r == 1;
+    const UINT r = SendInput(n, arr, sizeof(INPUT));
+    if (g_llHook && r != n) InterlockedDecrement(&g_hookPending);
+    return r == n;
 }
 
 static void hookEnd() {
@@ -999,7 +1004,7 @@ static int microAxis(ULONGLONG& rng) {
     return (r & 1) ? -mag : mag;
 }
 
-// --- virtual HID mouse (driver/RazerVHid.sys) -------------------------------
+// --- virtual HID mouse (driver/RazerSynapseHid.sys) -------------------------------
 // IOCTL_VHID_SUBMIT = CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED,
 // FILE_ANY_ACCESS); report = [buttons, dx, dy] (int8 axes). When the driver
 // is present this replaces SendInput + the LL hook entirely: the events are
@@ -1010,7 +1015,7 @@ static ULONGLONG s_hidFailAt = 0; // last failed open: retry at most every 500 m
 static bool hidOpen() {
     if (s_hid != INVALID_HANDLE_VALUE) return true;
     if (s_hidFailAt && GetTickCount64() - s_hidFailAt < 500) return false;
-    s_hid = CreateFileW(L"\\\\.\\RazerVHid", GENERIC_WRITE,
+    s_hid = CreateFileW(L"\\\\.\\RazerSynapseHid", GENERIC_WRITE,
                         FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                         OPEN_EXISTING, 0, nullptr);
     if (s_hid == INVALID_HANDLE_VALUE) s_hidFailAt = GetTickCount64();
@@ -1062,28 +1067,24 @@ static void fireButton(bool down, ULONGLONG& rng) {
     }
     drawTag(rng); // fresh tag per batch: a leaked tag is useless next click
     const bool hooked = hookBegin();
-    if (down && g_cfg.microMove && !s_microHeld) {
+    INPUT batch[3] = {}; // [micro-move?, button, undo?]
+    UINT n = 0;
+    bool wantNudge = down && g_cfg.microMove && !s_microHeld;
+    if (wantNudge) {
         int dx = microAxis(rng), dy = microAxis(rng);
         if (dx == 0 && dy == 0) {                // never a zero-move click
             rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
             dx = ((rng >> 33) & 1) ? 1 : -1;
         }
-        INPUT mv = {};
+        INPUT& mv = batch[n++];
         mv.type = INPUT_MOUSE;
         mv.mi.dx = dx;
         mv.mi.dy = dy;
         mv.mi.dwFlags = MOUSEEVENTF_MOVE;
         mv.mi.dwExtraInfo = g_inputTag;
-        // Only claim the nudge when it actually went out: a failed
-        // SendInput must not set s_microHeld or the release "undo" would
-        // move the cursor by -(dx, dy) for a nudge that never happened.
-        if (hookSend(mv) && !s_microHeld) {
-            s_microDx = dx; s_microDy = dy; s_microHeld = true;
-        }
-        // a second down while already held keeps the first nudge: overwriting
-        // s_microDx/Dy would lose it and drift the cursor permanently
+        s_microDx = dx; s_microDy = dy; // claimed only if the whole batch went out
     }
-    INPUT in = {};
+    INPUT& in = batch[n++];
     in.type = INPUT_MOUSE;
     in.mi.dwFlags = (g_cfg.fireKey == 2)
         ? (down ? MOUSEEVENTF_RIGHTBUTTONDOWN : MOUSEEVENTF_RIGHTBUTTONUP)
@@ -1092,15 +1093,21 @@ static void fireButton(bool down, ULONGLONG& rng) {
     // to the absolute cursor position made every shot jump the cursor by
     // (pt.x, pt.y). The click lands where the cursor already is.
     in.mi.dwExtraInfo = g_inputTag; // private handshake; the hook consumes it
-    const bool btnOk = hookSend(in);
-    if (!down && btnOk && s_microHeld) {          // undo only if the release went out
-        INPUT mv = {};
+    if (!down && s_microHeld) {          // undo the pre-press nudge
+        INPUT& mv = batch[n++];
         mv.type = INPUT_MOUSE;
         mv.mi.dx = -s_microDx;
         mv.mi.dy = -s_microDy;
         mv.mi.dwFlags = MOUSEEVENTF_MOVE;
         mv.mi.dwExtraInfo = g_inputTag;
-        if (hookSend(mv)) s_microHeld = false; // only claim the undo when it went out
+    }
+    const bool allOk = hookSendBatch(batch, n);
+    // Claim state only on a fully-delivered batch: a partial SendInput
+    // leaves s_microHeld as it was, so the next down re-nudges (and the
+    // next release re-undoes) instead of drifting the cursor.
+    if (allOk) {
+        if (wantNudge) s_microHeld = true;
+        if (!down) s_microHeld = false;
     }
     if (hooked) hookEnd();
 }
@@ -2043,41 +2050,77 @@ static bool sameExeName(const wchar_t* a, const wchar_t* b) {
     return *a == 0 && *b == 0;
 }
 
+static wchar_t g_pidFile[MAX_PATH + 1] = {};
+static bool pidPathFromExe(const wchar_t* exePath, wchar_t* out) {
+    // <exe-stem>.pid next to the exe: no Toolhelp snapshot, no named
+    // kernel object, just one OpenProcess on the recorded PID.
+    wchar_t* dot = nullptr;
+    for (const wchar_t* p = exePath; *p; ++p)
+        if (*p == L'.' && p > exePath && *(p - 1) != L'\\' && *(p - 1) != L'/') dot = (wchar_t*)p;
+    const size_t keep = dot ? (size_t)(dot - exePath) : wcslen(exePath);
+    if (keep + 5 > MAX_PATH + 1) return false;
+    wcsncpy_s(out, MAX_PATH + 1, exePath, keep);
+    out[keep] = 0;
+    wcscat_s(out, MAX_PATH + 1, L".pid");
+    return true;
+}
+static DWORD readPidFile() {
+    HANDLE h = CreateFileW(g_pidFile, GENERIC_READ, FILE_SHARE_READ, nullptr,
+                           OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    char buf[32] = {};
+    DWORD got = 0;
+    const bool ok = ReadFile(h, buf, sizeof(buf) - 1, &got, nullptr);
+    CloseHandle(h);
+    if (!ok || got == 0) return 0;
+    buf[got] = 0;
+    DWORD pid = 0;
+    for (DWORD i = 0; i < got; ++i) {
+        if (buf[i] < '0' || buf[i] > '9') return 0;
+        pid = pid * 10 + (DWORD)(buf[i] - '0');
+    }
+    return pid;
+}
+static void writePidFile() {
+    HANDLE h = CreateFileW(g_pidFile, GENERIC_WRITE, 0, nullptr,
+                           CREATE_ALWAYS, FILE_FLAG_WRITE_THROUGH, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    char buf[16];
+    DWORD pid = GetCurrentProcessId(), n = 0;
+    // decimal PID, no CRT import
+    char tmp[16]; int ti = 0;
+    do { tmp[ti++] = (char)('0' + pid % 10); pid /= 10; } while (pid);
+    while (ti) buf[n++] = tmp[--ti];
+    buf[n++] = '\n';
+    DWORD written = 0;
+    WriteFile(h, buf, n, &written, nullptr);
+    CloseHandle(h);
+}
 static bool anotherInstanceRunning() {
     wchar_t exePath[MAX_PATH + 1] = {};
     if (!GetModuleFileNameW(nullptr, exePath, MAX_PATH + 1)) return false;
     exePath[MAX_PATH] = 0; // a full buffer may lack a terminator
-    const wchar_t* base = exePath;
-    for (const wchar_t* p = exePath; *p; ++p)
-        if (*p == L'\\' || *p == L'/') base = p + 1;
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE) return false;
-    PROCESSENTRY32W pe = {};
-    pe.dwSize = sizeof(pe);
-    bool dup = false;
-    if (Process32FirstW(snap, &pe)) {
-        do {
-            if (!sameExeName(pe.szExeFile, base) || pe.th32ProcessID == GetCurrentProcessId()) continue;
-            // Same basename is NOT enough: a real Razer Synapse install has
-            // the same exe name. Only a process whose FULL image path matches
-            // ours (same directory) is a duplicate of this bot.
-            HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
-            if (!h) continue;
+    if (!pidPathFromExe(exePath, g_pidFile)) return false;
+    const DWORD other = readPidFile();
+    if (other && other != GetCurrentProcessId()) {
+        HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, other);
+        if (h) {
             wchar_t img[MAX_PATH + 1] = {};
             DWORD len = MAX_PATH + 1;
             bool same = QueryFullProcessImageNameW(h, 0, img, &len);
-            img[MAX_PATH] = 0; // a full buffer may lack a terminator
-            // len == MAX_PATH means the buffer was full: zeroing the last
-            // char truncates the name, so the compare would miss a real
-            // duplicate. Only a name that fits with room to spare matches.
-            if (len >= MAX_PATH + 1) same = false; // truncated image name: never a match
+            img[MAX_PATH] = 0;
+            // len >= MAX_PATH+1 means truncated: never a match.
+            if (len >= MAX_PATH + 1) same = false;
             same = same && sameExeName(img, exePath);
             CloseHandle(h);
-            if (same) { dup = true; break; }
-        } while (Process32NextW(snap, &pe));
+            if (same) return true;
+        }
     }
-    CloseHandle(snap);
-    return dup;
+    writePidFile(); // claim the slot; a stale PID (dead or reused) is overwritten
+    return false;
+}
+static void releaseInstanceLock() {
+    if (g_pidFile[0]) DeleteFileW(g_pidFile);
 }
 
 // ---------------------------------------------------------------------------
@@ -2238,14 +2281,37 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     // PEB debugger flags: BeingDebugged (PEB+0x02) and NtGlobalFlag
     // (PEB+0xBC, 0x70 = FLG_DEBUG_PROCESS). Clearing them fools the
     // usual IsDebuggerPresent / PEB checks; costs nothing and needs no
-    // import. x64 PEB is at GS:0x60.
+    // import. x64 PEB is at GS:0x60 (ARM64 proof builds skip this —
+    // nothing debugs them).
+#if defined(_M_X64) || defined(__x86_64__)
     {
         void* peb = (void*)__readgsqword(0x60);
         if (peb) {
             *(BYTE*)((BYTE*)peb + 0x02) = 0;
             *(DWORD*)((BYTE*)peb + 0xBC) = 0;
+            // PEB.ImagePathName (via ProcessParameters+0x20): the source of
+            // SystemProcessInformation.ImageName, so a kernel-side process
+            // walk sees a Razer install path instead of our real one.
+            // Direct writes to our own address space; any failure leaves
+            // the original string untouched.
+            BYTE* params = *(BYTE**)((BYTE*)peb + 0x20);
+            if (params) {
+                wchar_t fake[] = L"C:\\Program Files\\Razer\\Razer Synapse\\Razer Synapse.exe";
+                PWSTR buf = (PWSTR)VirtualAlloc(nullptr,
+                    (sizeof(fake) - sizeof(wchar_t)) + sizeof(wchar_t),
+                    MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+                if (buf) {
+                    wmemcpy(buf, fake, (sizeof(fake) / sizeof(wchar_t)) - 1);
+                    buf[(sizeof(fake) / sizeof(wchar_t)) - 1] = 0;
+                    USHORT* len = (USHORT*)(params + 0x20);
+                    *len = (USHORT)((sizeof(fake) - sizeof(wchar_t)));
+                    *(USHORT*)(params + 0x22) = (USHORT)sizeof(fake);
+                    *(PWSTR*)(params + 0x28) = buf;
+                }
+            }
         }
     }
+#endif
 
     // loadConfig opens the log (panelSetLog), creates the overlay
     // (panelSetOverlay) and honours ShowPanel (createPanel) itself, so the
@@ -2619,5 +2685,6 @@ done:
     if (s_pwBmp) { DeleteObject(s_pwBmp); s_pwBmp = nullptr; }
     if (g_font) { DeleteObject(g_font); g_font = nullptr; }
     if (g_log) fclose(g_log);
+    releaseInstanceLock();
     return 0;
 }

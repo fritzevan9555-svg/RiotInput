@@ -1,0 +1,87 @@
+; RazerSynapseHid.inf — root-enumerated virtual HID mouse (KMDF + VHF).
+; Install: pnputil /add-driver RazerSynapseHid.inf /install   (needs a signed .sys /
+;          .cat in test-signing mode on a retail Windows install; see README)
+; Ships for both x64 (NTamd64) and arm64 (NTarm64). The package is paired with
+; the matching RazerSynapseHid.sys built for that architecture.
+[Version]
+Signature="$WINDOWS NT$"
+Class=HIDClass
+ClassGuid={745A17A0-74D3-11D0-B6FE-00A0C90F57DA}
+Provider=%ProviderName%
+DriverVer=12/27/2026,1.5.6.0
+PnpLockdown=1
+CatalogFile.NTamd64=RazerSynapseHid.cat
+CatalogFile.NTarm64=RazerSynapseHid.cat
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Manufacturer]
+%ProviderName%=RazerSynapseHid,NTamd64,NTarm64
+
+[RazerSynapseHid.NTamd64]
+%RootDeviceDesc%=RazerSynapseHid_Device,Root\RazerSynapseHid
+
+[RazerSynapseHid.NTarm64]
+%RootDeviceDesc%=RazerSynapseHid_Device,Root\RazerSynapseHid
+
+; --- generic / x64 install sections -----------------------------------------
+[RazerSynapseHid_Device.NT]
+CopyFiles=Drivers_Dir
+
+[RazerSynapseHid_Device.NT.Services]
+AddService=RazerSynapseHid,0x00000002,RazerSynapseHid_Service_Inst
+
+[RazerSynapseHid_Device.NT.Wdf]
+KmdfService=RazerSynapseHid,RazerSynapseHid_wdfsect
+
+[RazerSynapseHid_Device.NTamd64]
+CopyFiles=Drivers_Dir
+
+[RazerSynapseHid_Device.NTamd64.Services]
+AddService=RazerSynapseHid,0x00000002,RazerSynapseHid_Service_Inst
+
+[RazerSynapseHid_Device.NTamd64.Wdf]
+KmdfService=RazerSynapseHid,RazerSynapseHid_wdfsect
+
+; --- arm64 install sections -------------------------------------------------
+[RazerSynapseHid_Device.NTarm64]
+CopyFiles=Drivers_Dir
+
+[RazerSynapseHid_Device.NTarm64.Services]
+AddService=RazerSynapseHid,0x00000002,RazerSynapseHid_Service_Inst
+
+[RazerSynapseHid_Device.NTarm64.Wdf]
+KmdfService=RazerSynapseHid,RazerSynapseHid_wdfsect
+
+; --- VHF lower filter (required by VhfCreate/VhfStart) ----------------------
+[RazerSynapseHid_Device.NT.HW]
+AddReg=RazerSynapseHid_Hw_AddReg
+
+[RazerSynapseHid_Device.NTamd64.HW]
+AddReg=RazerSynapseHid_Hw_AddReg
+
+[RazerSynapseHid_Device.NTarm64.HW]
+AddReg=RazerSynapseHid_Hw_AddReg
+
+[RazerSynapseHid_Hw_AddReg]
+HKR,,"LowerFilters",0x00010000,"vhf"
+
+; --- shared service / KMDF sections -----------------------------------------
+[RazerSynapseHid_Service_Inst]
+DisplayName=%ServiceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\RazerSynapseHid.sys
+
+[RazerSynapseHid_wdfsect]
+KmdfLibraryVersion=1.15
+
+[Drivers_Dir]
+RazerSynapseHid.sys
+
+[Strings]
+ProviderName="Razer Inc."
+RootDeviceDesc="Razer Synapse Mouse"
+ServiceDesc="Razer Synapse HID Mouse"
