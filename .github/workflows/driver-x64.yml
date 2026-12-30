@@ -136,18 +136,22 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $p = Start-Process pnputil.exe -ArgumentList "/enum-devices", "/connected", "/class", "HIDClass" -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\dev.txt"
-          if (-not $p.WaitForExit(30000)) { $p.Kill(); throw "pnputil /enum-devices timed out" }
-          $txt = Get-Content "$env:RUNNER_TEMP\dev.txt" -Raw
-          Write-Host $txt
+          function Run-WithTimeout([string]$file, [string[]]$args, [int]$secs) {
+            $p = Start-Process -FilePath $file -ArgumentList $args -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\out.txt" -RedirectStandardError "$env:RUNNER_TEMP\err.txt"
+            if (-not $p.WaitForExit($secs * 1000)) { $p.Kill(); throw "$file timed out after ${secs}s" }
+            Get-Content "$env:RUNNER_TEMP\out.txt" -ErrorAction SilentlyContinue | Out-Host
+            Get-Content "$env:RUNNER_TEMP\err.txt" -ErrorAction SilentlyContinue | Out-Host
+            return $p.ExitCode
+          }
+          $rc = Run-WithTimeout "pnputil.exe" @("/enum-devices", "/connected", "/class", "HIDClass") 30
+          $txt = Get-Content "$env:RUNNER_TEMP\out.txt" -Raw
           if ($txt -notmatch "ROOT\\USB\\VID_1532&PID_006E") { throw "ROOT\USB\VID_1532&PID_006E device not present" }
           if ($txt -notmatch "Status:\s+Started") { throw "device not Started" }
-          $svc = sc.exe query RazerSynapseHid
-          $svc | Out-Host
+          $rc = Run-WithTimeout "sc.exe" @("query", "RazerSynapseHid") 15
+          $svc = Get-Content "$env:RUNNER_TEMP\out.txt" -Raw
           if ($svc -notmatch "RUNNING") { throw "service not RUNNING" }
-          $p = Start-Process "$PWD\driver\test_hid.exe" -PassThru -NoNewWindow
-          if (-not $p.WaitForExit(30000)) { $p.Kill(); throw "test_hid timed out" }
-          if ($p.ExitCode -ne 0) { throw "test_hid failed rc=$($p.ExitCode)" }
+          $rc = Run-WithTimeout "$PWD\driver\test_hid.exe" @() 30
+          if ($rc -ne 0) { throw "test_hid failed rc=$rc" }
 
       - name: Cleanup driver (always)
         if: always()
