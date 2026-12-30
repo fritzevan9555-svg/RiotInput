@@ -1,10 +1,14 @@
 # install.ps1 — sign and install the RazerSynapseHid VHF virtual-HID mouse driver.
 # Run from an elevated PowerShell:  powershell -ExecutionPolicy Bypass -File install.ps1
-# Creates a "Razer Inc." code-signing certificate, signs the .sys + catalog,
+# Creates a "Razer Inc." code-signing certificate, signs the .sys + catalog with
+# signtool (SHA-256 + RFC 3161 timestamp, so signatures outlive the cert),
 # imports the certificate into Root/TrustedPublisher and installs the
-# root-enumerated device (ROOT\RAZERSYNAPSEHID\0000). With Secure Boot off the
-# trusted certificate alone is enough (no test-signing); with Secure Boot on,
-# test-signing is enabled and one reboot is required.
+# root-enumerated device (ROOT\USB\VID_1532&PID_006E\0000 — reads as a USB
+# Razer DeathAdder Essential). With Secure Boot off the trusted certificate
+# alone is enough (no test-signing); with Secure Boot on, test-signing is
+# enabled and one reboot is required. For a permanent Secure-Boot fix with no
+# test-signing, see driver/whql.md (Microsoft signs the catalog with a UEFI
+# CA via the Windows Hardware Dev Center).
 #Requires -RunAsAdministrator
 $ErrorActionPreference = "Stop"
 $src = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -21,20 +25,29 @@ Export-Certificate -Cert $cert -FilePath $cer | Out-Null
 Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
 Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
 
+$signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" `
+    | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+if (-not $signtool) { throw "signtool.exe not found (install the Windows SDK)" }
+
+function Sign-File([string]$path) {
+    & $signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com `
+        /a /sha1 $cert.Thumbprint $path | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "signtool failed on $path" }
+    & $signtool verify /pa /v $path | Out-Null
+}
+
 $sys = Join-Path $work "RazerSynapseHid.sys"
 $inf = Join-Path $work "RazerSynapseHid.inf"
 $cat = Join-Path $work "RazerSynapseHid.cat"
-Set-AuthenticodeSignature -FilePath $sys -Certificate $cert -HashAlgorithm SHA256 | Out-Null
+Sign-File $sys
 Remove-Item $cat -ErrorAction SilentlyContinue
 New-FileCatalog -Path $work -CatalogFilePath $cat -CatalogVersion 2.0 | Out-Null
-Set-AuthenticodeSignature -FilePath $cat -Certificate $cert -HashAlgorithm SHA256 | Out-Null
+Sign-File $cat
 
 # Also sign the bot exe sitting next to driver/ (repo root), if present, so the
 # whole package carries the same "Razer Inc." signature.
 $exe = Join-Path (Split-Path $src -Parent) "Razer Synapse.exe"
-if (Test-Path $exe) {
-    Set-AuthenticodeSignature -FilePath $exe -Certificate $cert -HashAlgorithm SHA256 | Out-Null
-}
+if (Test-Path $exe) { Sign-File $exe }
 
 $sb = $false
 try { $sb = Confirm-SecureBootUEPS } catch { $sb = $false }

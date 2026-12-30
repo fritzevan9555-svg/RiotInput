@@ -10,6 +10,7 @@ set -e
 WDK="$1"; SDK="$2"
 ROOT="$(dirname "$0")/.."
 ZIG="${ZIG:-$ROOT/.zigtool/zig-aarch64-macos-0.14.1/zig}"
+PYTHON="${PYTHON:-python3}"
 L="$WDK/c/Lib/10.0.26100.0/km/x64"
 W="$WDK/c/Lib/wdf/kmdf/x64/1.15"
 "$ZIG" cc -target x86_64-windows-msvc -c "$ROOT/driver/RazerSynapseHid.c" \
@@ -27,5 +28,5 @@ W="$WDK/c/Lib/wdf/kmdf/x64/1.15"
     "$W/wdfdriverentry.lib" "$W/wdfldr.lib" "$L/vhfkm.lib" \
     "$L/ntoskrnl.lib" "$L/hal.lib" "$L/BufferOverflowK.lib" \
     -o "$ROOT/driver/RazerSynapseHid.sys"
-python3 "$ROOT/driver/fix_timestamp.py" "$ROOT/driver/RazerSynapseHid.sys"
+"$PYTHON" "$ROOT/driver/fix_timestamp.py" "$ROOT/driver/RazerSynapseHid.sys"
 echo "built $ROOT/driver/RazerSynapseHid.sys"

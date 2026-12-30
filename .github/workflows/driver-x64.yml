@@ -1,0 +1,114 @@
+name: driver-x64
+# Real x64 Windows host (GitHub windows-latest: Secure Boot on, admin).
+# Builds driver/RazerSynapseHid.sys with Zig + WDK NuGet packages, signs it,
+# enables test-signing (Secure Boot is on), reboots, installs the driver and
+# proves it loads and delivers IOCTL reports. Also smoke-tests the bot exe's
+# PID-file single-instance check on real Windows x64.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "driver/**"
+      - ".github/workflows/driver-x64.yml"
+      - "src/main.cpp"
+jobs:
+  x64-driver-load:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Secure Boot is on (test-signing path)
+        shell: pwsh
+        run: |
+          $sb = Confirm-SecureBootUEPS
+          Write-Host "SecureBoot: $sb"
+          if (-not $sb) { throw "expected Secure Boot ON on windows-latest" }
+
+      - name: Download Zig 0.14.1 + WDK/SDK NuGet packages
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Invoke-WebRequest -Uri "https://ziglang.org/download/0.14.1/zig-x86_64-windows-0.14.1.zip" -OutFile "$env:RUNNER_TEMP\zig.zip"
+          Expand-Archive "$env:RUNNER_TEMP\zig.zip" -DestinationPath "$env:RUNNER_TEMP\zig" -Force
+          Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/microsoft.windows.wdk.x64/10.0.26100.3323/microsoft.windows.wdk.x64.10.0.26100.3323.nupkg" -OutFile "$env:RUNNER_TEMP\wdk.nupkg"
+          Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp/10.0.26100.3323/microsoft.windows.sdk.cpp.10.0.26100.3323.nupkg" -OutFile "$env:RUNNER_TEMP\sdk.nupkg"
+          Expand-Archive "$env:RUNNER_TEMP\wdk.nupkg" -DestinationPath "$env:RUNNER_TEMP\wdk" -Force
+          Expand-Archive "$env:RUNNER_TEMP\sdk.nupkg" -DestinationPath "$env:RUNNER_TEMP\sdk" -Force
+          "ZIG=$env:RUNNER_TEMP\zig\zig-x86_64-windows-0.14.1\zig.exe" | Out-File $env:GITHUB_ENV -Append
+          "PYTHON=python" | Out-File $env:GITHUB_ENV -Append
+
+      - name: Build driver + IOCTL harness
+        shell: bash
+        run: |
+          set -e
+          sh driver/build_driver.sh "$RUNNER_TEMP/wdk" "$RUNNER_TEMP/sdk"
+          "$ZIG" c++ -O2 -target x86_64-windows-gnu -o driver/test_hid.exe driver/test_hid.cpp
+          ls -la driver/RazerSynapseHid.sys driver/test_hid.exe
+
+      - name: Sign (timestamped, CN=Razer Inc.) and enable test-signing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=Razer Inc." `
+              -CertStoreLocation Cert:\LocalMachine\My -NotAfter (Get-Date).AddYears(5)
+          $cer = "$env:RUNNER_TEMP\razer.cer"
+          Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" `
+              | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          & $signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /a /sha1 $cert.Thumbprint driver/RazerSynapseHid.sys
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed" }
+          $work = Join-Path $env:RUNNER_TEMP "pkg"
+          New-Item -ItemType Directory -Path $work -Force | Out-Null
+          Copy-Item driver/RazerSynapseHid.sys $work
+          Copy-Item driver/RazerSynapseHid.inf $work
+          $cat = Join-Path $work "RazerSynapseHid.cat"
+          New-FileCatalog -Path $work -CatalogFilePath $cat -CatalogVersion 2.0
+          & $signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /a /sha1 $cert.Thumbprint $cat
+          if ($LASTEXITCODE -ne 0) { throw "signtool cat failed" }
+          Copy-Item $cat driver/RazerSynapseHid.cat
+          bcdedit /set TESTSIGNING ON | Out-Null
+          Write-Host "test-signing on; rebooting..."
+          shutdown /r /t 5
+
+      - name: Wait for reboot (runner service resumes the job)
+        shell: pwsh
+        run: Start-Sleep -Seconds 2
+
+      - name: Install driver and prove it loads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          pnputil /add-driver driver/RazerSynapseHid.inf /install | Out-Host
+          $dev = Get-PnpDevice -Class HIDClass | Where-Object { $_.InstanceId -like "ROOT\USB\VID_1532&PID_006E\*" }
+          if (-not $dev) { throw "ROOT\USB\VID_1532&PID_006E device not present" }
+          Write-Host "device: $($dev.InstanceId) status=$($dev.Status)"
+          if ($dev.Status -ne "OK") { throw "device status $($dev.Status)" }
+          $svc = sc.exe query RazerSynapseHid
+          $svc | Out-Host
+          if ($svc -notmatch "RUNNING") { throw "service not RUNNING" }
+          & .\driver\test_hid.exe
+          if ($LASTEXITCODE -ne 0) { throw "test_hid failed" }
+
+      - name: Bot exe single-instance check on real Windows x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = (Resolve-Path "Razer Synapse.exe").Path
+          $pidFile = Join-Path (Split-Path $exe) "Razer Synapse.pid"
+          Remove-Item $pidFile -ErrorAction SilentlyContinue
+          $first = Start-Process -FilePath $exe -PassThru
+          $ok = $false
+          foreach ($i in 1..15) {
+            if (Test-Path $pidFile) { $ok = $true; break }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $ok) { throw "no .pid file after 15s" }
+          Write-Host "first pid file: $(Get-Content $pidFile)"
+          $second = Start-Process -FilePath $exe -PassThru
+          if (-not $second.WaitForExit(10000)) { throw "second instance did not exit in 10s" }
+          if ($first.HasExited) { throw "first instance died" }
+          Write-Host "second instance exited immediately; first still alive"
+          Stop-Process -Id $first.Id -Force

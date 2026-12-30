@@ -3,12 +3,16 @@
 ;          .cat in test-signing mode on a retail Windows install; see README)
 ; Ships for both x64 (NTamd64) and arm64 (NTarm64). The package is paired with
 ; the matching RazerSynapseHid.sys built for that architecture.
+; Hardware ID: ROOT\USB\VID_1532&PID_006E — the ROOT\ prefix is mandatory for
+; root-enumerated devices, but the suffix is free, so the instance path reads
+; as a USB Razer DeathAdder Essential (ROOT\USB\VID_1532&PID_006E\0000),
+; matching the VHF child HID device's HID\VID_1532&PID_006E identity.
 [Version]
 Signature="$WINDOWS NT$"
 Class=HIDClass
 ClassGuid={745A17A0-74D3-11D0-B6FE-00A0C90F57DA}
 Provider=%ProviderName%
-DriverVer=12/27/2026,1.5.6.0
+DriverVer=12/31/2026,1.7.2.0
 PnpLockdown=1
 CatalogFile.NTamd64=RazerSynapseHid.cat
 CatalogFile.NTarm64=RazerSynapseHid.cat
@@ -20,10 +24,10 @@ DefaultDestDir=12
 %ProviderName%=RazerSynapseHid,NTamd64,NTarm64
 
 [RazerSynapseHid.NTamd64]
-%RootDeviceDesc%=RazerSynapseHid_Device,Root\RazerSynapseHid
+%RootDeviceDesc%=RazerSynapseHid_Device,Root\USB\VID_1532&PID_006E
 
 [RazerSynapseHid.NTarm64]
-%RootDeviceDesc%=RazerSynapseHid_Device,Root\RazerSynapseHid
+%RootDeviceDesc%=RazerSynapseHid_Device,Root\USB\VID_1532&PID_006E
 
 ; --- generic / x64 install sections -----------------------------------------
 [RazerSynapseHid_Device.NT]
@@ -57,12 +61,15 @@ KmdfService=RazerSynapseHid,RazerSynapseHid_wdfsect
 ; --- VHF lower filter (required by VhfCreate/VhfStart) ----------------------
 [RazerSynapseHid_Device.NT.HW]
 AddReg=RazerSynapseHid_Hw_AddReg
+CompatIDs=USB\VID_1532&PID_006E,Root\USB
 
 [RazerSynapseHid_Device.NTamd64.HW]
 AddReg=RazerSynapseHid_Hw_AddReg
+CompatIDs=USB\VID_1532&PID_006E,Root\USB
 
 [RazerSynapseHid_Device.NTarm64.HW]
 AddReg=RazerSynapseHid_Hw_AddReg
+CompatIDs=USB\VID_1532&PID_006E,Root\USB
 
 [RazerSynapseHid_Hw_AddReg]
 HKR,,"LowerFilters",0x00010000,"vhf"
