@@ -174,15 +174,8 @@ RazerVhidEvtDeviceAdd(
     // Synchronous VhfStart (proven: run 52900875474 loaded + round-tripped).
     // Deferred work-item/timer VhfStart spun forever (child start waits
     // for the parent start that DeviceAdd's caller still owns).
-    // VhfStart in a real thread: DeviceAdd returns first, so the parent
-    // device start completes and the child start it waits for can finish.
-    {
-        HANDLE hThread;
-        status = PsCreateSystemThread(&hThread, THREAD_ALL_ACCESS, NULL, NULL,
-                                      NULL, RazerVhidStartThread, ctx);
-        if (!NT_SUCCESS(status)) return status;
-        ZwClose(hThread);
-    }
+    // BISECT: VhfStart removed entirely (thread version also spun).
+    // If step 9 completes, VhfStart is the hang; IOCTL will time out.
     return STATUS_SUCCESS;
 }
 
