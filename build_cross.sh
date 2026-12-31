@@ -358,6 +358,10 @@ if STAGE >= 4:
             vsz = fa                      # small vsz, full raw extent
         elif SUB == 10:
             vsz = raw_sz; raw_sz = fa    # full vsz, one-page raw extent
+        elif SUB == 11:
+            vsz = raw_sz; raw_sz = 0x400
+        elif SUB == 12:
+            vsz = raw_sz; raw_sz = 0x600
         hdr = name + struct.pack("<IIII", vsz, rva, raw_sz, raw_ptr)
         hdr += struct.pack("<II", 0, 0)                      # PointerToRelocations/Linenumbers
         hdr += struct.pack("<HH", 0, 0)                      # NumberOfRelocations/Linenumbers
