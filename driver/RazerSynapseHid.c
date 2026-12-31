@@ -79,20 +79,20 @@ static VOID KLog(const char* msg) {
 
 typedef struct _DEVICE_CONTEXT {
     VHFHANDLE VhfHandle;
-    WDFWORKITEM StartItem;
+    WDFTIMER StartTimer;
     KEVENT VhfStarted;
     NTSTATUS StartStatus;
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEVICE_CONTEXT, DeviceGetContext)
 
-static VOID RazerVhidEvtStartWorkItem(_In_ WDFWORKITEM WorkItem) {
-    PDEVICE_CONTEXT ctx = DeviceGetContext(WdfWorkItemGetParentObject(WorkItem));
-    KLog("work item: VhfStart");
+static VOID RazerVhidEvtStartTimer(_In_ WDFTIMER Timer) {
+    PDEVICE_CONTEXT ctx = DeviceGetContext(WdfTimerGetParentObject(Timer));
+    KLog("timer: VhfStart");
     ctx->StartStatus = VhfStart(ctx->VhfHandle);
     {
         char b[64];
-        sprintf_s(b, sizeof(b), "work item: VhfStart done 0x%08X", ctx->StartStatus);
+        sprintf_s(b, sizeof(b), "timer: VhfStart done 0x%08X", ctx->StartStatus);
         KLog(b);
     }
     KeSetEvent(&ctx->VhfStarted, IO_NO_INCREMENT, FALSE);
@@ -131,6 +131,7 @@ RazerVhidEvtDeviceAdd(
     NTSTATUS              status;
 
     UNREFERENCED_PARAMETER(Driver);
+    KLog("DeviceAdd: entry");
 
     {
         DECLARE_CONST_UNICODE_STRING(devName, L"\\Device\\RazerSynapseHid");
@@ -183,17 +184,17 @@ RazerVhidEvtDeviceAdd(
     }
     // VhfStart blocks until the child HID device starts; if that never
     // completes it holds the PnP lock forever (shutdown then hangs too).
-    // Run it in a work item so DeviceAdd/PnP start always completes; the
+    // Run it from a timer so DeviceAdd/PnP start always completes; the
     // IOCTL handler waits on ctx->VhfStarted instead.
     {
         WDF_OBJECT_ATTRIBUTES wa;
         WDF_OBJECT_ATTRIBUTES_INIT(&wa);
         wa.ParentObject = device;
-        status = WdfWorkItemCreate(&wa, RazerVhidEvtStartWorkItem, &ctx->StartItem);
+        status = WdfTimerCreate(&wa, RazerVhidEvtStartTimer, &ctx->StartTimer);
         if (!NT_SUCCESS(status)) return status;
-        WdfWorkItemEnqueue(ctx->StartItem);
+        WdfTimerStart(ctx->StartTimer, WDF_REL_TIMEOUT_IN_MS(1000));
     }
-    KLog("DeviceAdd: started (VhfStart in work item)");
+    KLog("DeviceAdd: started (VhfStart in timer)");
     return STATUS_SUCCESS;
 }
 
