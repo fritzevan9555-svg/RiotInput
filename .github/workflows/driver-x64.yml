@@ -112,39 +112,13 @@ jobs:
       - name: Load driver + IOCTL round-trip (no reboot)
         shell: pwsh
         run: |
-          # Progress to C:\driver-test.log (survives reboot) AND stdout; the
-          # next step uploads the file as an artifact before any reboot.
-          $log = "C:\driver-test.log"
-          Remove-Item $log -ErrorAction SilentlyContinue
-          function Log([string]$m) { "$([DateTime]::UtcNow.ToString('HH:mm:ss')) $m" | Add-Content $log; Write-Host $m }
-          function Run-WithTimeout([string]$file, [string[]]$a, [int]$secs) {
-            # -ArgumentList must be an ARRAY: a joined string is passed as one
-            # quoted argv, so pnputil/sc print usage and exit instantly.
-            $p = Start-Process -FilePath $file -ArgumentList $a -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\out.txt" -RedirectStandardError "$env:RUNNER_TEMP\err.txt"
-            if (-not $p.WaitForExit($secs * 1000)) { $p.Kill(); Log "$file timed out after ${secs}s"; return -1 }
-            Log (Get-Content "$env:RUNNER_TEMP\out.txt" -Raw -ErrorAction SilentlyContinue)
-            Log (Get-Content "$env:RUNNER_TEMP\err.txt" -Raw -ErrorAction SilentlyContinue)
-            return $p.ExitCode
-          }
-          $rc = Run-WithTimeout "pnputil.exe" @("/add-driver", "$PWD\driver\RazerSynapseHid.inf", "/install") 60
-          Log "pnputil /install rc=$rc"
-          # DeviceAdd runs during PnP start; poll for the kernel log line
-          # before test_hid so a slow start is not mistaken for a failure.
-          foreach ($i in 1..10) {
-            if ((Get-Content $log -Raw -ErrorAction SilentlyContinue) -match "DeviceAdd: started") { break }
-            Start-Sleep -Seconds 2
-          }
-          $rc = Run-WithTimeout "sc.exe" @("query", "RazerSynapseHid") 15
-          Log "sc query rc=$rc"
-          $rc = Run-WithTimeout "pnputil.exe" @("/enum-devices", "/connected", "/class", "HIDClass") 30
-          Log "pnputil /enum-devices rc=$rc"
-          try { Get-PnpDevice -Class HID | Format-Table InstanceId, Status, FriendlyName | Out-String | ForEach-Object { Log $_ } } catch { Log "Get-PnpDevice failed: $_" }
-          Log "running test_hid..."
-          $rc = Run-WithTimeout "$PWD\driver\test_hid.exe" @() 45
-          Log "test_hid rc=$rc"
-          $cc = "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl"
-          Log "LastBugCheck: $((Get-ItemProperty $cc -Name LastBugCheck -ErrorAction SilentlyContinue).LastBugCheck)"
-          try { Get-WinEvent -FilterHashtable @{LogName='System'; Id=1001} -MaxEvents 3 -ErrorAction Stop | Format-List TimeCreated, Message | Out-String | ForEach-Object { Log $_ } } catch { Log "no BugCheck events" }
+          # Run the test in a child pwsh under a hard 240s timeout: a hung
+          # PnP device start must never wedge the upload step.
+          $p = Start-Process -FilePath pwsh.exe -ArgumentList @("-NoProfile", "-File", "$PWD\driver\run-test.ps1") -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\test.txt" -RedirectStandardError "$env:RUNNER_TEMP\test-err.txt"
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); Write-Host "run-test.ps1 timed out after 240s" }
+          Get-Content "$env:RUNNER_TEMP\test.txt" -ErrorAction SilentlyContinue | Out-Host
+          Get-Content "$env:RUNNER_TEMP\test-err.txt" -ErrorAction SilentlyContinue | Out-Host
+          exit $p.ExitCode
 
       - name: Upload driver-test log (always, before reboot)
         if: always()
