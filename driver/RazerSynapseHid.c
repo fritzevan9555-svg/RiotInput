@@ -84,6 +84,8 @@ typedef struct _DEVICE_CONTEXT {
     NTSTATUS StartStatus;
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
 
+WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEVICE_CONTEXT, DeviceGetContext)
+
 static VOID RazerVhidEvtStartWorkItem(_In_ WDFWORKITEM WorkItem) {
     PDEVICE_CONTEXT ctx = DeviceGetContext(WdfWorkItemGetParentObject(WorkItem));
     KLog("work item: VhfStart");
@@ -95,8 +97,6 @@ static VOID RazerVhidEvtStartWorkItem(_In_ WDFWORKITEM WorkItem) {
     }
     KeSetEvent(&ctx->VhfStarted, IO_NO_INCREMENT, FALSE);
 }
-
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEVICE_CONTEXT, DeviceGetContext)
 
 DRIVER_INITIALIZE DriverEntry;
 EVT_WDF_DRIVER_DEVICE_ADD RazerVhidEvtDeviceAdd;
