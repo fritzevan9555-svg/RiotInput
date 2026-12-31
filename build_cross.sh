@@ -342,10 +342,22 @@ if STAGE >= 4:
         first_raw = min(sec_fields(s)[5] for s in range(nsec))
         assert so + 40 <= first_raw, "no section-table slack for .rsrc header"
         name = b".rsrc\x00\x00\x00"
-        hdr = name + struct.pack("<IIII", len(blob), rva, raw_sz, raw_ptr)
+        # CI header-field bisect: 5=VirtualSize aligned, 6=VirtualSize==raw,
+        # 7=MEM_DISCARDABLE chars, 8=raw truncated to one FileAlignment page.
+        vsz = len(blob)
+        chars = 0x40000040
+        if SUB == 5:
+            vsz = (len(blob) + sa - 1) // sa * sa
+        elif SUB == 6:
+            vsz = raw_sz
+        elif SUB == 7:
+            chars = 0x42000040
+        elif SUB == 8:
+            vsz, raw_sz = fa, fa
+        hdr = name + struct.pack("<IIII", vsz, rva, raw_sz, raw_ptr)
         hdr += struct.pack("<II", 0, 0)                      # PointerToRelocations/Linenumbers
         hdr += struct.pack("<HH", 0, 0)                      # NumberOfRelocations/Linenumbers
-        hdr += struct.pack("<I", 0x40000040)                 # CNT_INITIALIZED_DATA|MEM_READ
+        hdr += struct.pack("<I", chars)                      # CNT_INITIALIZED_DATA|MEM_READ
         assert len(hdr) == 40
         d[so:so+40] = hdr
         struct.pack_into("<H", d, pe + 6, nsec + 1)
@@ -353,7 +365,7 @@ if STAGE >= 4:
         if SUB >= 4:
             # SizeOfImage must cover the new section's virtual extent
             soi = struct.unpack_from("<I", d, opt + 56)[0]
-            need = rva + ((len(blob) + sa - 1) // sa * sa)
+            need = rva + ((vsz + sa - 1) // sa * sa)
             if need > soi:
                 struct.pack_into("<I", d, opt + 56, need)
 
