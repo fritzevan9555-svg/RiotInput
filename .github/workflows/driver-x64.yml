@@ -118,12 +118,11 @@ jobs:
           # Self-log to the same file so a frozen step still leaves marks.
           # Poll the log file, then reboot unconditionally; the runner
           # service resumes at the upload step.
-          function SLog([string]$m) { "$([DateTime]::UtcNow.ToString('HH:mm:ss')) step9: $m" | Add-Content "C:\driver-test.log" }
-          SLog "launching run-test"
+          Write-Host "step9: launching run-test"
           Start-Process -FilePath "$PSHOME\pwsh.exe" -ArgumentList @("-NoProfile", "-File", "$PWD\driver\run-test.ps1") -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\test.txt" -RedirectStandardError "$env:RUNNER_TEMP\test-err.txt"
-          SLog "launched; sleeping 90s then exiting (upload step runs next)"
+          Write-Host "step9: launched; sleeping 90s then exiting"
           Start-Sleep -Seconds 90
-          SLog "step9 done"
+          Write-Host "step9: done"
 
       - name: Upload driver-test log (always, before reboot)
         if: always()
