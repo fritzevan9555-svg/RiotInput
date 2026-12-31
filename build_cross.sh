@@ -362,6 +362,10 @@ if STAGE >= 4:
             vsz = raw_sz; raw_sz = 0x400
         elif SUB == 12:
             vsz = raw_sz; raw_sz = 0x600
+        elif SUB == 13:
+            vsz = raw_sz; raw_sz = fa          # rsz small, dir2 forced full below
+        elif SUB == 14:
+            vsz = raw_sz; raw_sz = 0x400      # rsz 0x400, dir2 forced small below
         hdr = name + struct.pack("<IIII", vsz, rva, raw_sz, raw_ptr)
         hdr += struct.pack("<II", 0, 0)                      # PointerToRelocations/Linenumbers
         hdr += struct.pack("<HH", 0, 0)                      # NumberOfRelocations/Linenumbers
@@ -382,7 +386,12 @@ if STAGE >= 4:
         nras = struct.unpack_from("<I", d, opt + 108)[0]
         if nras < 3:
             struct.pack_into("<I", d, opt + 108, 16)
-        struct.pack_into("<II", d, opt + 112 + 2 * 8, rva, raw_sz)
+        d2sz = raw_sz
+        if SUB == 13:
+            d2sz = (len(blob) + fa - 1) // fa * fa   # full 0x800 despite small rsz
+        elif SUB == 14:
+            d2sz = fa                               # 0x200 despite rsz 0x400
+        struct.pack_into("<II", d, opt + 112 + 2 * 8, rva, d2sz)
 
 # --- data-directory slot 12: Import Address Table extent ---
 # MSVC link.exe FILLS slot 12 with {IAT_rva, IAT_size} — the contiguous IAT
