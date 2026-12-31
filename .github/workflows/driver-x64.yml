@@ -127,7 +127,7 @@ jobs:
           }
           SLog "poll done; rebooting"
           Get-Content "C:\driver-test.log" -ErrorAction SilentlyContinue | Out-Host
-          shutdown /r /t 5
+          shutdown /f /r /t 5
           Start-Sleep -Seconds 30
 
       - name: Upload driver-test log (always, before reboot)

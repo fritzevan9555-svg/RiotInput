@@ -205,8 +205,11 @@ RazerVhidEvtCleanup(
 {
     PDEVICE_CONTEXT ctx = DeviceGetContext(DeviceObject);
     if (ctx->VhfHandle) {
-        KeWaitForSingleObject(&ctx->VhfStarted, Executive, KernelMode, FALSE, NULL);
-        VhfDelete(ctx->VhfHandle, TRUE);
+        // Bounded: a stuck VhfStart must never hang unload/shutdown forever.
+        LARGE_INTEGER t;
+        t.QuadPart = -5LL * 1000 * 1000 * 10; // 5 s
+        if (KeWaitForSingleObject(&ctx->VhfStarted, Executive, KernelMode, FALSE, &t) == STATUS_SUCCESS)
+            VhfDelete(ctx->VhfHandle, TRUE);
         ctx->VhfHandle = NULL;
     }
 }
