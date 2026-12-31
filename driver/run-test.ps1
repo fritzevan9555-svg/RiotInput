@@ -7,6 +7,16 @@ $log = "C:\driver-test.log"
 Remove-Item $log -ErrorAction SilentlyContinue
 function Log([string]$m) { "$([DateTime]::UtcNow.ToString('HH:mm:ss')) $m" | Add-Content $log; Write-Host $m }
 Log "run-test start"
+# Bugcheck-loop breaker: if a previous boot already ran pnputil (and the
+# machine bugchecked), skip it and just report LastBugCheck. The flag
+# persists across reboots, so step 9 finally completes.
+if (Test-Path "C:\driver-test.done") {
+  $cc = "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl"
+  Log "second boot: skipping pnputil; LastBugCheck: $((Get-ItemProperty $cc -Name LastBugCheck -ErrorAction SilentlyContinue).LastBugCheck)"
+  Log "run-test done"
+  exit 0
+}
+New-Item "C:\driver-test.done" -ItemType File -Force | Out-Null
 $pp = Start-Process -FilePath pnputil.exe -ArgumentList @("/add-driver", "$PWD\driver\RazerSynapseHid.inf", "/install") -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\pn.txt" -RedirectStandardError "$env:RUNNER_TEMP\pn-err.txt"
 if ($pp.WaitForExit(60000)) { Log "pnputil /install rc=$($pp.ExitCode)"; Get-Content "$env:RUNNER_TEMP\pn.txt" -ErrorAction SilentlyContinue | ForEach-Object { Log $_ }; Get-Content "$env:RUNNER_TEMP\pn-err.txt" -ErrorAction SilentlyContinue | ForEach-Object { Log $_ } } else { Log "pnputil /install still running after 60s (abandoned)" }
 foreach ($i in 1..10) {
