@@ -149,14 +149,6 @@ jobs:
           $log = Get-Content "C:\driver-test.log" -Raw -ErrorAction SilentlyContinue
           if ($log -notmatch "test_hid rc=0") { throw "test_hid did not pass (see C:\driver-test.log)" }
 
-      - name: Upload driver-test log (always)
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: driver-test-log
-          path: C:\driver-test.log
-          if-no-files-found: warn
-
       - name: Cleanup driver (always)
         if: always()
         shell: pwsh
@@ -193,6 +185,15 @@ jobs:
           $env:ZIG = "$env:RUNNER_TEMP\zig\zig-x86_64-windows-0.14.1\zig.exe"
           bash build_cross.sh
           Get-Item "Razer Synapse.exe" | Format-List Name, Length
+      - name: Probe exe (arch + direct run)
+        shell: pwsh
+        run: |
+          Write-Host "OS arch: $((Get-CimInstance Win32_OperatingSystem).OSArchitecture)"
+          $p = Start-Process -FilePath "Razer Synapse.exe" -PassThru -NoNewWindow
+          if (-not $p.WaitForExit(5000)) { $p.Kill(); Write-Host "probe: exe runs (still alive after 5s)"; exit 0 }
+          Write-Host "probe: exe exited rc=$($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { exit 1 }
+
       - name: Single-instance check on real Windows x64
         shell: pwsh
         run: |
