@@ -79,22 +79,16 @@ static VOID KLog(const char* msg) {
 
 typedef struct _DEVICE_CONTEXT {
     VHFHANDLE VhfHandle;
-    WDFTIMER StartTimer;
+    WDFTHREAD StartThread;
     KEVENT VhfStarted;
     NTSTATUS StartStatus;
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEVICE_CONTEXT, DeviceGetContext)
 
-static VOID RazerVhidEvtStartTimer(_In_ WDFTIMER Timer) {
-    PDEVICE_CONTEXT ctx = DeviceGetContext(WdfTimerGetParentObject(Timer));
-    KLog("timer: VhfStart");
+static VOID RazerVhidEvtStartThread(_In_ WDFTHREAD Thread, _In_ PVOID Context) {
+    PDEVICE_CONTEXT ctx = (PDEVICE_CONTEXT)Context;
     ctx->StartStatus = VhfStart(ctx->VhfHandle);
-    {
-        char b[64];
-        sprintf_s(b, sizeof(b), "timer: VhfStart done 0x%08X", ctx->StartStatus);
-        KLog(b);
-    }
     KeSetEvent(&ctx->VhfStarted, IO_NO_INCREMENT, FALSE);
 }
 
@@ -180,13 +174,16 @@ RazerVhidEvtDeviceAdd(
     // Synchronous VhfStart (proven: run 52900875474 loaded + round-tripped).
     // Deferred work-item/timer VhfStart spun forever (child start waits
     // for the parent start that DeviceAdd's caller still owns).
-    status = VhfStart(ctx->VhfHandle);
-    if (!NT_SUCCESS(status)) {
-        VhfDelete(ctx->VhfHandle, TRUE);
-        ctx->VhfHandle = NULL;
-        return status;
+    // VhfStart in a real thread: DeviceAdd returns first, so the parent
+    // device start completes and the child start it waits for can finish.
+    {
+        WDF_OBJECT_ATTRIBUTES wa;
+        WDF_OBJECT_ATTRIBUTES_INIT(&wa);
+        wa.ParentObject = device;
+        status = WdfThreadCreate(&wa, RazerVhidEvtStartThread, ctx, &ctx->StartThread);
+        if (!NT_SUCCESS(status)) return status;
+        WdfThreadStart(ctx->StartThread);
     }
-    KeSetEvent(&ctx->VhfStarted, IO_NO_INCREMENT, FALSE);
     return STATUS_SUCCESS;
 }
 
