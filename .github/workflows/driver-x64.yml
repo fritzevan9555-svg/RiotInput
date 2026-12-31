@@ -114,13 +114,18 @@ jobs:
         run: |
           # Launch detached (no -PassThru / WaitForExit: a thread stuck in
           # kernel keeps TerminateProcess and WaitForExit from returning).
+          # Self-log to the same file so a frozen step still leaves marks.
           # Poll the log file, then reboot unconditionally; the runner
           # service resumes at the upload step.
-          Start-Process -FilePath pwsh.exe -ArgumentList @("-NoProfile", "-File", "$PWD\driver\run-test.ps1") -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\test.txt" -RedirectStandardError "$env:RUNNER_TEMP\test-err.txt"
+          function SLog([string]$m) { "$([DateTime]::UtcNow.ToString('HH:mm:ss')) step9: $m" | Add-Content "C:\driver-test.log" }
+          SLog "launching run-test"
+          Start-Process -FilePath "$PSHOME\pwsh.exe" -ArgumentList @("-NoProfile", "-File", "$PWD\driver\run-test.ps1") -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\test.txt" -RedirectStandardError "$env:RUNNER_TEMP\test-err.txt"
+          SLog "launched; polling"
           foreach ($i in 1..30) {
             if ((Get-Content "C:\driver-test.log" -Raw -ErrorAction SilentlyContinue) -match "test_hid rc=") { break }
             Start-Sleep -Seconds 5
           }
+          SLog "poll done; rebooting"
           Get-Content "C:\driver-test.log" -ErrorAction SilentlyContinue | Out-Host
           shutdown /r /t 5
           Start-Sleep -Seconds 30
