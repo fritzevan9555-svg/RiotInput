@@ -221,7 +221,7 @@ jobs:
             $r = TryRun "stage$st.exe"
             Write-Host "STAGE $st runs=$r"
           }
-          foreach ($sub in 1..8) {
+          foreach ($sub in 9..10) {
             $env:PE_PATCH_STAGE = "4"; $env:PE_PATCH_SUB = "$sub"; $env:OUT = "sub$sub.exe"; Remove-Item Env:SKIP_PE_PATCH -ErrorAction SilentlyContinue
             bash build_cross.sh
             $r = TryRun "sub$sub.exe"
