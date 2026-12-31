@@ -183,11 +183,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build bot exe
-        shell: bash
+        shell: pwsh
         run: |
-          set -e
+          $ErrorActionPreference = "Stop"
+          # build_cross.sh's self-download keys off uname (MINGW64 on Git
+          # Bash), so fetch the Windows Zig zip here and pass ZIG.
+          Invoke-WebRequest -Uri "https://ziglang.org/download/0.14.1/zig-x86_64-windows-0.14.1.zip" -OutFile "$env:RUNNER_TEMP\zig.zip"
+          Expand-Archive "$env:RUNNER_TEMP\zig.zip" -DestinationPath "$env:RUNNER_TEMP\zig" -Force
+          $env:ZIG = "$env:RUNNER_TEMP\zig\zig-x86_64-windows-0.14.1\zig.exe"
           bash build_cross.sh
-          ls -la "Razer Synapse.exe"
+          Get-Item "Razer Synapse.exe" | Format-List Name, Length
       - name: Single-instance check on real Windows x64
         shell: pwsh
         run: |
