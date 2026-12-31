@@ -48,7 +48,7 @@ echo "built: $OUT ($("$ZIG" version))"
 # SKIP_PE_PATCH=1 leaves the raw LLD output (CI bisect: patch vs toolchain).
 if [ -z "${SKIP_PE_PATCH:-}" ] && command -v python3 >/dev/null 2>&1; then
 python3 - tools/reslib.py "$OUT" <<'PYEOF'
-import os, struct, sys
+import struct, sys
 
 reslib_path, p = sys.argv[1], sys.argv[2]
 sys.path.insert(0, reslib_path.rsplit("/", 1)[0] if "/" in reslib_path else ".")
@@ -317,7 +317,12 @@ for s in range(nsec):
     so, name, vsz, va, rsz, ptr = sec_fields(s)
     max_end = max(max_end, va + vsz)
 rva = (max_end + sa - 1) // sa * sa
-raw_ptr = (len(d) + fa - 1) // fa * fa               # append at EOF, aligned
+# raw_ptr aligned to SectionAlignment, NOT FileAlignment: the loader rejects
+# a last section whose raw extent crosses a SectionAlignment boundary
+# (ptr % sa + rsz <= sa — bisected on real Windows: ptr 0x71E00 with rsz
+# 0x800/0x600/0x400 fails, 0x200 passes). Page-aligning the append makes
+# ptr % sa == 0, so any rsz <= sa is legal.
+raw_ptr = (len(d) + sa - 1) // sa * sa
 raw_sz = (len(blob) + fa - 1) // fa * fa
 
 if True:
@@ -325,11 +330,6 @@ if True:
     d.extend(b"\x00" * (raw_ptr - len(d)))
     d.extend(blob)
     d.extend(b"\x00" * (raw_sz - len(blob)))
-    # CI bisect: RSZ env overrides SizeOfRawData; NOPAD=1 skips the
-    # SectionAlignment file pad to isolate pad vs rsz.
-    RSZ = int(os.environ.get("PE_PATCH_RSZ", "0")) or raw_sz
-    if not os.environ.get("PE_PATCH_NOPAD"):
-        d.extend(b"\x00" * ((len(d) + sa - 1) // sa * sa - len(d)))
 
     # write the new section header IN PLACE in the section table (there is slack
     # between the last header and the first section's raw data; the merged-out
@@ -338,7 +338,7 @@ if True:
     first_raw = min(sec_fields(s)[5] for s in range(nsec))
     assert so + 40 <= first_raw, "no section-table slack for .rsrc header"
     name = b".rsrc\x00\x00\x00"
-    hdr = name + struct.pack("<IIII", len(blob), rva, RSZ, raw_ptr)
+    hdr = name + struct.pack("<IIII", len(blob), rva, raw_sz, raw_ptr)
     hdr += struct.pack("<II", 0, 0)                      # PointerToRelocations/Linenumbers
     hdr += struct.pack("<HH", 0, 0)                      # NumberOfRelocations/Linenumbers
     hdr += struct.pack("<I", 0x40000040)                 # CNT_INITIALIZED_DATA|MEM_READ
