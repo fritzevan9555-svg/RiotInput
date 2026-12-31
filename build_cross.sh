@@ -328,6 +328,8 @@ raw_ptr = (len(d) + _align - 1) // _align * _align
 raw_sz = (len(blob) + fa - 1) // fa * fa
 # CI bisect only: PE_PATCH_RSZ (int(x, 0)) overrides header SizeOfRawData.
 _hdr_rsz = int(os.environ.get("PE_PATCH_RSZ", "0"), 0) or raw_sz
+# CI bisect only: PE_PATCH_VSZ overrides header VirtualSize.
+_hdr_vsz = int(os.environ.get("PE_PATCH_VSZ", "0"), 0) or len(blob)
 
 if True:
     # pad file out to the raw pointer, then write the section data at EOF
@@ -342,7 +344,7 @@ if True:
     first_raw = min(sec_fields(s)[5] for s in range(nsec))
     assert so + 40 <= first_raw, "no section-table slack for .rsrc header"
     name = b".rsrc\x00\x00\x00"
-    hdr = name + struct.pack("<IIII", len(blob), rva, _hdr_rsz, raw_ptr)
+    hdr = name + struct.pack("<IIII", _hdr_vsz, rva, _hdr_rsz, raw_ptr)
     hdr += struct.pack("<II", 0, 0)                      # PointerToRelocations/Linenumbers
     hdr += struct.pack("<HH", 0, 0)                      # NumberOfRelocations/Linenumbers
     hdr += struct.pack("<I", 0x40000040)                 # CNT_INITIALIZED_DATA|MEM_READ

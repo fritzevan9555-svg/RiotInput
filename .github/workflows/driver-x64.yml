@@ -216,18 +216,18 @@ jobs:
           DumpPE "Razer Synapse.exe"
           $patchedRuns = TryRun "Razer Synapse.exe"
           foreach ($case in @(
-            @{ Name = "ptrfa_rsz200"; Ptrsa = "0"; Rsz = "0x200" },
-            @{ Name = "ptrfa_rsz800"; Ptrsa = "0"; Rsz = "0x800" },
-            @{ Name = "ptrsa_rsz200"; Ptrsa = "1"; Rsz = "0x200" },
-            @{ Name = "ptrsa_rsz400"; Ptrsa = "1"; Rsz = "0x400" },
-            @{ Name = "ptrsa_rsz69a"; Ptrsa = "1"; Rsz = "0x69a" },
-            @{ Name = "ptrsa_rsz800"; Ptrsa = "1"; Rsz = "0x800" })) {
-            $env:PE_PATCH_PTRSA = $case.Ptrsa; $env:PE_PATCH_RSZ = $case.Rsz; $env:OUT = "$($case.Name).exe"
+            @{ Name = "vsz69a"; Vsz = "0x69a" },
+            @{ Name = "vsz200"; Vsz = "0x200" },
+            @{ Name = "vsz400"; Vsz = "0x400" },
+            @{ Name = "vsz69a_rsz800"; Vsz = "0x69a"; Rsz = "0x800" },
+            @{ Name = "vsz800_rsz800"; Vsz = "0x800"; Rsz = "0x800" },
+            @{ Name = "vsz1000_rsz800"; Vsz = "0x1000"; Rsz = "0x800" })) {
+            $env:PE_PATCH_VSZ = $case.Vsz; $env:PE_PATCH_RSZ = $case.Rsz ?? "0x200"; $env:OUT = "$($case.Name).exe"
             bash build_cross.sh
             $r = TryRun "$($case.Name).exe"
             Write-Host "PROBE $($case.Name) runs=$r"
           }
-          Remove-Item Env:PE_PATCH_PTRSA, Env:PE_PATCH_RSZ -ErrorAction SilentlyContinue
+          Remove-Item Env:PE_PATCH_VSZ, Env:PE_PATCH_RSZ -ErrorAction SilentlyContinue
           Write-Host "RESULT patched=$patchedRuns"
           if (-not $patchedRuns) { exit 1 }
 
