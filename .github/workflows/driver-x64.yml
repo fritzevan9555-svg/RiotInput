@@ -215,11 +215,17 @@ jobs:
           }
           DumpPE "Razer Synapse.exe"
           $patchedRuns = TryRun "Razer Synapse.exe"
-          foreach ($st in 1..5) {
-            $env:PE_PATCH_STAGE = "$st"; $env:OUT = "stage$st.exe"; Remove-Item Env:SKIP_PE_PATCH -ErrorAction SilentlyContinue
+          foreach ($st in 1..3) {
+            $env:PE_PATCH_STAGE = "$st"; $env:OUT = "stage$st.exe"; Remove-Item Env:SKIP_PE_PATCH, Env:PE_PATCH_SUB -ErrorAction SilentlyContinue
             bash build_cross.sh
             $r = TryRun "stage$st.exe"
             Write-Host "STAGE $st runs=$r"
+          }
+          foreach ($sub in 1..4) {
+            $env:PE_PATCH_STAGE = "4"; $env:PE_PATCH_SUB = "$sub"; $env:OUT = "sub$sub.exe"; Remove-Item Env:SKIP_PE_PATCH -ErrorAction SilentlyContinue
+            bash build_cross.sh
+            $r = TryRun "sub$sub.exe"
+            Write-Host "SUB $sub runs=$r"
           }
           Write-Host "RESULT patched=$patchedRuns"
 

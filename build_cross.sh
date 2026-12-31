@@ -53,6 +53,9 @@ import os, struct, sys
 # Cumulative stage gates (CI bisect only): 1=headers, 2=+scrub, 3=+merge
 # .rdata, 4=+.rsrc, 5=+.tls strip. Default 5 = full patch.
 STAGE = int(os.environ.get("PE_PATCH_STAGE", "5"))
+# Stage-4 sub-bisection (CI only): 1=append blob only, 2=+section header,
+# 3=+resource data directory, 4=+SizeOfImage. Default 4 = full stage 4.
+SUB = int(os.environ.get("PE_PATCH_SUB", "4"))
 reslib_path, p = sys.argv[1], sys.argv[2]
 sys.path.insert(0, reslib_path.rsplit("/", 1)[0] if "/" in reslib_path else ".")
 import reslib
@@ -331,32 +334,35 @@ if STAGE >= 4:
     d.extend(blob)
     d.extend(b"\x00" * (raw_sz - len(blob)))
 
-    # write the new section header IN PLACE in the section table (there is slack
-    # between the last header and the first section's raw data; the merged-out
-    # header slot is reused)
-    so = sec_off + nsec * 40
-    first_raw = min(sec_fields(s)[5] for s in range(nsec))
-    assert so + 40 <= first_raw, "no section-table slack for .rsrc header"
-    name = b".rsrc\x00\x00\x00"
-    hdr = name + struct.pack("<IIII", len(blob), rva, raw_sz, raw_ptr)
-    hdr += struct.pack("<II", 0, 0)                      # PointerToRelocations/Linenumbers
-    hdr += struct.pack("<HH", 0, 0)                      # NumberOfRelocations/Linenumbers
-    hdr += struct.pack("<I", 0x40000040)                 # CNT_INITIALIZED_DATA|MEM_READ
-    assert len(hdr) == 40
-    d[so:so+40] = hdr
-    struct.pack_into("<H", d, pe + 6, nsec + 1)
+    if SUB >= 2:
+        # write the new section header IN PLACE in the section table (there is slack
+        # between the last header and the first section's raw data; the merged-out
+        # header slot is reused)
+        so = sec_off + nsec * 40
+        first_raw = min(sec_fields(s)[5] for s in range(nsec))
+        assert so + 40 <= first_raw, "no section-table slack for .rsrc header"
+        name = b".rsrc\x00\x00\x00"
+        hdr = name + struct.pack("<IIII", len(blob), rva, raw_sz, raw_ptr)
+        hdr += struct.pack("<II", 0, 0)                      # PointerToRelocations/Linenumbers
+        hdr += struct.pack("<HH", 0, 0)                      # NumberOfRelocations/Linenumbers
+        hdr += struct.pack("<I", 0x40000040)                 # CNT_INITIALIZED_DATA|MEM_READ
+        assert len(hdr) == 40
+        d[so:so+40] = hdr
+        struct.pack_into("<H", d, pe + 6, nsec + 1)
 
-    # SizeOfImage must cover the new section's virtual extent
-    soi = struct.unpack_from("<I", d, opt + 56)[0]
-    need = rva + ((len(blob) + sa - 1) // sa * sa)
-    if need > soi:
-        struct.pack_into("<I", d, opt + 56, need)
+        if SUB >= 4:
+            # SizeOfImage must cover the new section's virtual extent
+            soi = struct.unpack_from("<I", d, opt + 56)[0]
+            need = rva + ((len(blob) + sa - 1) // sa * sa)
+            if need > soi:
+                struct.pack_into("<I", d, opt + 56, need)
 
-    # resource data directory (index 2): size = raw extent (loader convention)
-    nras = struct.unpack_from("<I", d, opt + 108)[0]
-    if nras < 3:
-        struct.pack_into("<I", d, opt + 108, 16)
-    struct.pack_into("<II", d, opt + 112 + 2 * 8, rva, raw_sz)
+    if SUB >= 3:
+        # resource data directory (index 2): size = raw extent (loader convention)
+        nras = struct.unpack_from("<I", d, opt + 108)[0]
+        if nras < 3:
+            struct.pack_into("<I", d, opt + 108, 16)
+        struct.pack_into("<II", d, opt + 112 + 2 * 8, rva, raw_sz)
 
 # --- data-directory slot 12: Import Address Table extent ---
 # MSVC link.exe FILLS slot 12 with {IAT_rva, IAT_size} — the contiguous IAT
