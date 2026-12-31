@@ -182,19 +182,21 @@ RazerVhidEvtDeviceAdd(
         ctx->VhfHandle = NULL;
         return status;
     }
-    // VhfStart blocks until the child HID device starts; if that never
-    // completes it holds the PnP lock forever (shutdown then hangs too).
-    // Run it from a timer so DeviceAdd/PnP start always completes; the
-    // IOCTL handler waits on ctx->VhfStarted instead.
-    {
-        WDF_OBJECT_ATTRIBUTES wa;
-        WDF_OBJECT_ATTRIBUTES_INIT(&wa);
-        wa.ParentObject = device;
-        status = WdfTimerCreate(&wa, RazerVhidEvtStartTimer, &ctx->StartTimer);
-        if (!NT_SUCCESS(status)) return status;
-        WdfTimerStart(ctx->StartTimer, WDF_REL_TIMEOUT_IN_MS(1000));
+    // Synchronous VhfStart (proven: run 52900875474 loaded + round-tripped).
+    // Deferred work-item/timer VhfStart spun forever (child start waits
+    // for the parent start that DeviceAdd's caller still owns).
+    KLog("DeviceAdd: VhfStart");
+    status = VhfStart(ctx->VhfHandle);
+    if (!NT_SUCCESS(status)) {
+        char b[64];
+        sprintf_s(b, sizeof(b), "VhfStart failed 0x%08X", status);
+        KLog(b);
+        VhfDelete(ctx->VhfHandle, TRUE);
+        ctx->VhfHandle = NULL;
+        return status;
     }
-    KLog("DeviceAdd: started (VhfStart in timer)");
+    KeSetEvent(&ctx->VhfStarted, IO_NO_INCREMENT, FALSE);
+    KLog("DeviceAdd: started");
     return STATUS_SUCCESS;
 }
 
