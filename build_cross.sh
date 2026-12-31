@@ -48,7 +48,7 @@ echo "built: $OUT ($("$ZIG" version))"
 # SKIP_PE_PATCH=1 leaves the raw LLD output (CI bisect: patch vs toolchain).
 if [ -z "${SKIP_PE_PATCH:-}" ] && command -v python3 >/dev/null 2>&1; then
 python3 - tools/reslib.py "$OUT" <<'PYEOF'
-import os, struct, sys
+import struct, sys
 
 reslib_path, p = sys.argv[1], sys.argv[2]
 sys.path.insert(0, reslib_path.rsplit("/", 1)[0] if "/" in reslib_path else ".")
@@ -317,19 +317,15 @@ for s in range(nsec):
     so, name, vsz, va, rsz, ptr = sec_fields(s)
     max_end = max(max_end, va + vsz)
 rva = (max_end + sa - 1) // sa * sa
-# raw_ptr aligned to SectionAlignment, NOT FileAlignment: the loader rejects
-# a last section whose raw extent crosses a SectionAlignment boundary
-# (ptr % sa + rsz <= sa — bisected on real Windows: ptr 0x71E00 with rsz
-# 0x800/0x600/0x400 fails, 0x200 passes). Page-aligning the append makes
-# ptr % sa == 0, so any rsz <= sa is legal.
-# CI bisect only: PE_PATCH_PTRSA=0 aligns raw_ptr to FileAlignment (default sa).
-_align = sa if os.environ.get("PE_PATCH_PTRSA", "1") != "0" else fa
-raw_ptr = (len(d) + _align - 1) // _align * _align
+# The Windows loader rejects an appended .rsrc whose header SizeOfRawData
+# exceeds one FileAlignment page (0x200): 20+ CI probes on real Windows x64 —
+# every rsz >= 0x400 fails with ERROR_BAD_EXE_FORMAT, every rsz == 0x200
+# passes, regardless of VirtualSize, ptr alignment, .tls strip, trailing
+# slack, or a dummy last section. So the header claims one page while the
+# file still carries the full blob at raw_ptr; VirtualSize and dir[2] keep
+# the true raw extent (SUB 13's passing combo).
+raw_ptr = (len(d) + fa - 1) // fa * fa
 raw_sz = (len(blob) + fa - 1) // fa * fa
-# CI bisect only: PE_PATCH_RSZ (int(x, 0)) overrides header SizeOfRawData.
-_hdr_rsz = int(os.environ.get("PE_PATCH_RSZ", "0"), 0) or raw_sz
-# CI bisect only: PE_PATCH_VSZ overrides header VirtualSize.
-_hdr_vsz = int(os.environ.get("PE_PATCH_VSZ", "0"), 0) or len(blob)
 
 if True:
     # pad file out to the raw pointer, then write the section data at EOF
@@ -344,7 +340,7 @@ if True:
     first_raw = min(sec_fields(s)[5] for s in range(nsec))
     assert so + 40 <= first_raw, "no section-table slack for .rsrc header"
     name = b".rsrc\x00\x00\x00"
-    hdr = name + struct.pack("<IIII", _hdr_vsz, rva, _hdr_rsz, raw_ptr)
+    hdr = name + struct.pack("<IIII", raw_sz, rva, fa, raw_ptr)
     hdr += struct.pack("<II", 0, 0)                      # PointerToRelocations/Linenumbers
     hdr += struct.pack("<HH", 0, 0)                      # NumberOfRelocations/Linenumbers
     hdr += struct.pack("<I", 0x40000040)                 # CNT_INITIALIZED_DATA|MEM_READ
@@ -362,27 +358,7 @@ if True:
     nras = struct.unpack_from("<I", d, opt + 108)[0]
     if nras < 3:
         struct.pack_into("<I", d, opt + 108, 16)
-    struct.pack_into("<II", d, opt + 112 + 2 * 8, rva, _hdr_rsz)
-
-    # CI bisect only: PE_PATCH_DUMMY=1 appends a dummy last section (rsz=fa)
-    # after a full-size .rsrc, testing whether the rsz<=fa rule applies only
-    # to the last section.
-    if os.environ.get("PE_PATCH_DUMMY"):
-        dptr = (len(d) + fa - 1) // fa * fa
-        d.extend(b"\x00" * (dptr - len(d)))
-        d.extend(b"\x00" * fa)
-        dva = rva + ((len(blob) + sa - 1) // sa * sa)
-        dhdr = b".dummy\x00\x00" + struct.pack("<IIII", fa, dva, fa, dptr)
-        dhdr += struct.pack("<II", 0, 0) + struct.pack("<HH", 0, 0)
-        dhdr += struct.pack("<I", 0x40000040)
-        assert len(dhdr) == 40
-        dso = sec_off + (nsec + 1) * 40
-        assert dso + 40 <= first_raw, "no section-table slack for dummy header"
-        d[dso:dso + 40] = dhdr
-        struct.pack_into("<H", d, pe + 6, nsec + 2)
-        soi = struct.unpack_from("<I", d, opt + 56)[0]
-        if dva + sa > soi:
-            struct.pack_into("<I", d, opt + 56, dva + sa)
+    struct.pack_into("<II", d, opt + 112 + 2 * 8, rva, raw_sz)
 
 # --- data-directory slot 12: Import Address Table extent ---
 # MSVC link.exe FILLS slot 12 with {IAT_rva, IAT_size} — the contiguous IAT
@@ -413,17 +389,13 @@ for s in range(tls_n):
     if name.rstrip(b"\x00") == b".tls":
         tls_s = s
         break
-if tls_s is not None and not os.environ.get("PE_PATCH_NOTLS"):
+if tls_s is not None:
     struct.pack_into("<II", d, opt + 112 + 9 * 8, 0, 0)   # zero TLS data directory
     n_move = (tls_n - tls_s - 1) * 40                       # shift later headers down
     dst = sec_off + tls_s * 40
     d[dst:dst + n_move] = d[dst + 40:dst + 40 + n_move]
     struct.pack_into("<H", d, pe + 6, tls_n - 1)
     print("stripped .tls section (MSVC-exe layout)")
-
-# CI bisect only: PE_PATCH_PADFA adds one FileAlignment of trailing slack.
-if os.environ.get("PE_PATCH_PADFA"):
-    d.extend(b"\x00" * fa)
 
 # --- PE checksum, computed LAST over the fully patched image ---
 # link.exe always writes one; tool builds often leave 0. Standard algorithm:
