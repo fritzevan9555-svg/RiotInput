@@ -421,6 +421,10 @@ if tls_s is not None and not os.environ.get("PE_PATCH_NOTLS"):
     struct.pack_into("<H", d, pe + 6, tls_n - 1)
     print("stripped .tls section (MSVC-exe layout)")
 
+# CI bisect only: PE_PATCH_PADFA adds one FileAlignment of trailing slack.
+if os.environ.get("PE_PATCH_PADFA"):
+    d.extend(b"\x00" * fa)
+
 # --- PE checksum, computed LAST over the fully patched image ---
 # link.exe always writes one; tool builds often leave 0. Standard algorithm:
 # sum 16-bit words with running carry fold, then add the file size.
