@@ -393,7 +393,7 @@ for s in range(tls_n):
     if name.rstrip(b"\x00") == b".tls":
         tls_s = s
         break
-if tls_s is not None:
+if tls_s is not None and not os.environ.get("PE_PATCH_NOTLS"):
     struct.pack_into("<II", d, opt + 112 + 9 * 8, 0, 0)   # zero TLS data directory
     n_move = (tls_n - tls_s - 1) * 40                       # shift later headers down
     dst = sec_off + tls_s * 40
