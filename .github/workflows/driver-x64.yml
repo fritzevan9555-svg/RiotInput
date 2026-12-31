@@ -16,7 +16,7 @@ on:
 jobs:
   x64-driver-load:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -109,12 +109,11 @@ jobs:
           }
           if (-not $stored) { throw "pnputil /add-driver failed after 3 attempts" }
 
-      - name: Load driver + IOCTL round-trip, then reboot
+      - name: Load driver + IOCTL round-trip (no reboot)
         shell: pwsh
         run: |
-          # Single step: GitHub log flushing dies with the runner, so write
-          # progress to C:\driver-test.log (survives reboot) and reboot at
-          # the end; the next step reads the file.
+          # Progress to C:\driver-test.log (survives reboot) AND stdout; the
+          # next step uploads the file as an artifact before any reboot.
           $log = "C:\driver-test.log"
           Remove-Item $log -ErrorAction SilentlyContinue
           function Log([string]$m) { "$([DateTime]::UtcNow.ToString('HH:mm:ss')) $m" | Add-Content $log; Write-Host $m }
@@ -127,17 +126,36 @@ jobs:
           }
           $rc = Run-WithTimeout "pnputil.exe" @("/add-driver", "$PWD\driver\RazerSynapseHid.inf", "/install") 60
           Log "pnputil /install rc=$rc"
-          $rc = Run-WithTimeout "sc.exe" @("query", "RazerSynapseHid") 15
-          Log "sc query rc=$rc"
+          $rc = Run-WithTimeout "sc.exe" @("qc", "RazerSynapseHid") 15
+          Log "sc qc rc=$rc"
           $rc = Run-WithTimeout "pnputil.exe" @("/enum-devices", "/connected", "/class", "HIDClass") 30
           Log "pnputil /enum-devices rc=$rc"
+          try { Get-PnpDevice -Class HID | Format-Table InstanceId, Status, FriendlyName | Out-String | ForEach-Object { Log $_ } } catch { Log "Get-PnpDevice failed: $_" }
           Log "running test_hid..."
           $rc = Run-WithTimeout "$PWD\driver\test_hid.exe" @() 45
           Log "test_hid rc=$rc"
           $cc = "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl"
           Log "LastBugCheck: $((Get-ItemProperty $cc -Name LastBugCheck -ErrorAction SilentlyContinue).LastBugCheck)"
-          Log "done; rebooting"
-          shutdown /r /t 10
+          try { Get-WinEvent -FilterHashtable @{LogName='System'; Id=1001} -MaxEvents 3 -ErrorAction Stop | Format-List TimeCreated, Message | Out-String | ForEach-Object { Log $_ } } catch { Log "no BugCheck events" }
+
+      - name: Upload driver-test log (always, before reboot)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: driver-test-log
+          path: C:\driver-test.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Reboot to unload driver
+        if: always()
+        shell: pwsh
+        run: shutdown /r /t 5
+
+      - name: Wait for reboot (runner service resumes the job)
+        if: always()
+        shell: pwsh
+        run: Start-Sleep -Seconds 2
 
       - name: Read driver-test log + bugcheck (always)
         if: always()

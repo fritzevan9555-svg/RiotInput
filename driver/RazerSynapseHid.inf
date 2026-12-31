@@ -24,10 +24,10 @@ DefaultDestDir=12
 %ProviderName%=RazerSynapseHid,NTamd64,NTarm64
 
 [RazerSynapseHid.NTamd64]
-%RootDeviceDesc%=RazerSynapseHid_Device,Root\USB\VID_1532&PID_006E
+%RootDeviceDesc%=RazerSynapseHid_Device,ROOT\USB\VID_1532&PID_006E
 
 [RazerSynapseHid.NTarm64]
-%RootDeviceDesc%=RazerSynapseHid_Device,Root\USB\VID_1532&PID_006E
+%RootDeviceDesc%=RazerSynapseHid_Device,ROOT\USB\VID_1532&PID_006E
 
 ; --- generic / x64 install sections -----------------------------------------
 [RazerSynapseHid_Device.NT]

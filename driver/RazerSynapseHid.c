@@ -55,6 +55,28 @@ static const UCHAR g_MouseReportDescriptor[] = {
 // IOCTL_VHID_SUBMIT: input = VHID_REPORT_LEN bytes (METHOD_BUFFERED).
 #define IOCTL_VHID_SUBMIT CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
+// Kernel-side log to C:\driver-test.log (DbgPrint needs WinDbg, which CI
+// has none of; a file write survives a bugcheck and a runner death).
+static VOID KLog(const char* msg) {
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES oa;
+    IO_STATUS_BLOCK iosb;
+    HANDLE h;
+    ANSI_STRING a;
+    UNICODE_STRING u;
+    RtlInitUnicodeString(&name, L"\\??\\C:\\driver-test.log");
+    InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                               NULL, NULL);
+    if (!NT_SUCCESS(ZwCreateFile(&h, GENERIC_WRITE, &oa, &iosb, NULL,
+                                 FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ,
+                                 FILE_OPEN_IF, FILE_SYNCHRONOUS_IO_NONALERT,
+                                 NULL, 0))) return;
+    ZwWriteFile(h, NULL, NULL, NULL, &iosb, (PVOID)msg, (ULONG)strlen(msg),
+                NULL, NULL);
+    ZwWriteFile(h, NULL, NULL, NULL, &iosb, "\r\n", 2, NULL, NULL);
+    ZwClose(h);
+}
+
 typedef struct _DEVICE_CONTEXT {
     VHFHANDLE VhfHandle;
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
@@ -133,22 +155,26 @@ RazerVhidEvtDeviceAdd(
     vhf.ProductID = 0x006E;     // DeathAdder Essential (real Razer PID)
     vhf.VersionNumber = 0x0110;
 
-    DbgPrint("[RazerSynapseHid] DeviceAdd: VhfCreate\n");
+    KLog("DeviceAdd: VhfCreate");
     status = VhfCreate(&vhf, &ctx->VhfHandle);
     if (!NT_SUCCESS(status)) {
-        DbgPrint("[RazerSynapseHid] VhfCreate failed 0x%08X\n", status);
+        char b[64];
+        sprintf_s(b, sizeof(b), "VhfCreate failed 0x%08X", status);
+        KLog(b);
         ctx->VhfHandle = NULL;
         return status;
     }
-    DbgPrint("[RazerSynapseHid] DeviceAdd: VhfStart\n");
+    KLog("DeviceAdd: VhfStart");
     status = VhfStart(ctx->VhfHandle);
     if (!NT_SUCCESS(status)) {
-        DbgPrint("[RazerSynapseHid] VhfStart failed 0x%08X\n", status);
+        char b[64];
+        sprintf_s(b, sizeof(b), "VhfStart failed 0x%08X", status);
+        KLog(b);
         VhfDelete(ctx->VhfHandle, TRUE);
         ctx->VhfHandle = NULL;
         return status;
     }
-    DbgPrint("[RazerSynapseHid] DeviceAdd: started\n");
+    KLog("DeviceAdd: started");
     return STATUS_SUCCESS;
 }
 
@@ -184,9 +210,13 @@ RazerVhidEvtIoDeviceControl(
             pkt.reportBuffer = (PUCHAR)buf;
             pkt.reportBufferLen = VHID_REPORT_LEN;
             pkt.reportId = 0;
-            DbgPrint("[RazerSynapseHid] IOCTL submit begin\n");
+            KLog("IOCTL submit begin");
             status = VhfReadReportSubmit(ctx->VhfHandle, &pkt);
-            DbgPrint("[RazerSynapseHid] IOCTL submit end 0x%08X\n", status);
+            {
+                char b[64];
+                sprintf_s(b, sizeof(b), "IOCTL submit end 0x%08X", status);
+                KLog(b);
+            }
             if (NT_SUCCESS(status) && OutputBufferLength >= VHID_REPORT_LEN) {
                 // Echo the report into the output buffer (it was zeroed by
                 // the METHOD_BUFFERED copy-in otherwise): callers that read
