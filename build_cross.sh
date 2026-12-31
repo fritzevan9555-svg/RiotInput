@@ -37,15 +37,17 @@ if [ ! -x "$ZIG" ]; then
 fi
 
 # GUI subsystem via linker flag (zig ignores gcc-style -mwindows).
+OUT="${OUT:-Razer Synapse.exe}"
 "$ZIG" c++ -O2 -target x86_64-windows-gnu \
     -Wl,--subsystem,windows \
-    src/main.cpp -o "Razer Synapse.exe" -luser32 -lgdi32
-echo "built: Razer Synapse.exe ($("$ZIG" version))"
+    src/main.cpp -o "$OUT" -luser32 -lgdi32
+echo "built: $OUT ($("$ZIG" version))"
 
 # PE post-pass: ASLR bit, strip debug directory, scrub identifying strings,
 # merge the duplicate .rdata, append a hand-built VERSIONINFO resource.
-if command -v python3 >/dev/null 2>&1; then
-python3 - tools/reslib.py "Razer Synapse.exe" <<'PYEOF'
+# SKIP_PE_PATCH=1 leaves the raw LLD output (CI bisect: patch vs toolchain).
+if [ -z "${SKIP_PE_PATCH:-}" ] && command -v python3 >/dev/null 2>&1; then
+python3 - tools/reslib.py "$OUT" <<'PYEOF'
 import struct, sys
 
 reslib_path, p = sys.argv[1], sys.argv[2]
@@ -411,4 +413,4 @@ else
     echo "warning: python3 not found — skipping PE patch (ASLR/debug strings remain)"
 fi
 
-file "Razer Synapse.exe" 2>/dev/null || true
+file "$OUT" 2>/dev/null || true

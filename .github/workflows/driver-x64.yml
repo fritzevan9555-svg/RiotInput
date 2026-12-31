@@ -185,14 +185,33 @@ jobs:
           $env:ZIG = "$env:RUNNER_TEMP\zig\zig-x86_64-windows-0.14.1\zig.exe"
           bash build_cross.sh
           Get-Item "Razer Synapse.exe" | Format-List Name, Length
-      - name: Probe exe (arch + direct run)
+      - name: Probe exe (PE dump + patched vs raw bisect)
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           Write-Host "OS arch: $((Get-CimInstance Win32_OperatingSystem).OSArchitecture)"
-          $p = Start-Process -FilePath "Razer Synapse.exe" -PassThru -NoNewWindow
-          if (-not $p.WaitForExit(5000)) { $p.Kill(); Write-Host "probe: exe runs (still alive after 5s)"; exit 0 }
-          Write-Host "probe: exe exited rc=$($p.ExitCode)"
-          if ($p.ExitCode -ne 0) { exit 1 }
+          function DumpPE([string]$f) {
+            $b = [IO.File]::ReadAllBytes($f)
+            $pe = [BitConverter]::ToInt32($b, 0x3C)
+            Write-Host "$f len=$($b.Length) sig=$([Text.Encoding]::ASCII.GetString($b, $pe, 4)) machine=0x$([BitConverter]::ToUInt16($b, $pe+4).ToString('X4')) nsec=$([BitConverter]::ToUInt16($b, $pe+6)) chars=0x$([BitConverter]::ToUInt16($b, $pe+22).ToString('X4'))"
+            $opt = $pe + 24
+            Write-Host "  magic=0x$([BitConverter]::ToUInt16($b, $opt).ToString('X4')) entry=0x$([BitConverter]::ToUInt32($b, $opt+16).ToString('X8')) imagebase=0x$([BitConverter]::ToUInt64($b, $opt+24).ToString('X16')) secAlign=0x$([BitConverter]::ToUInt32($b, $opt+32).ToString('X8')) fileAlign=0x$([BitConverter]::ToUInt32($b, $opt+36).ToString('X8')) SizeOfImage=0x$([BitConverter]::ToUInt32($b, $opt+56).ToString('X8')) SizeOfHeaders=0x$([BitConverter]::ToUInt32($b, $opt+60).ToString('X8')) subsystem=$([BitConverter]::ToUInt16($b, $opt+68)) dllchars=0x$([BitConverter]::ToUInt16($b, $opt+70).ToString('X4')) nRva=$([BitConverter]::ToUInt32($b, $opt+108))"
+          }
+          function TryRun([string]$f) {
+            try {
+              $p = Start-Process -FilePath $f -PassThru -NoNewWindow
+              if (-not $p.WaitForExit(5000)) { $p.Kill(); Write-Host "TRYRUN $f : RUNS (alive 5s)"; return $true }
+              Write-Host "TRYRUN $f : exited rc=$($p.ExitCode)"; return $false
+            } catch { Write-Host "TRYRUN $f : THREW $($_.Exception.Message)"; return $false }
+          }
+          DumpPE "Razer Synapse.exe"
+          $patchedRuns = TryRun "Razer Synapse.exe"
+          $env:SKIP_PE_PATCH = "1"; $env:OUT = "Razer Synapse (raw).exe"
+          bash build_cross.sh
+          DumpPE "Razer Synapse (raw).exe"
+          $rawRuns = TryRun "Razer Synapse (raw).exe"
+          Write-Host "RESULT patched=$patchedRuns raw=$rawRuns"
+          if (-not $rawRuns) { exit 1 }
 
       - name: Single-instance check on real Windows x64
         shell: pwsh
