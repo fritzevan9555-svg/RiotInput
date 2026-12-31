@@ -12,6 +12,7 @@ on:
       - "driver/**"
       - ".github/workflows/driver-x64.yml"
       - "src/main.cpp"
+      - "build_cross.sh"
 jobs:
   x64-driver-load:
     runs-on: windows-latest
