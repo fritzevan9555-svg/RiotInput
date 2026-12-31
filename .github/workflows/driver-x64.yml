@@ -216,18 +216,15 @@ jobs:
           DumpPE "Razer Synapse.exe"
           $patchedRuns = TryRun "Razer Synapse.exe"
           foreach ($case in @(
-            @{ Name = "m_v200_r200"; Vsz = "0x200"; Rsz = "0x200" },
-            @{ Name = "m_v800_r200"; Vsz = "0x800"; Rsz = "0x200" },
-            @{ Name = "m_v200_r800"; Vsz = "0x200"; Rsz = "0x800" },
-            @{ Name = "m_v800_r800"; Vsz = "0x800"; Rsz = "0x800" },
-            @{ Name = "m_v400_r400"; Vsz = "0x400"; Rsz = "0x400" },
-            @{ Name = "m_v200_r400"; Vsz = "0x200"; Rsz = "0x400" })) {
-            $env:PE_PATCH_NOTLS = "1"; $env:PE_PATCH_VSZ = $case.Vsz; $env:PE_PATCH_RSZ = $case.Rsz; $env:OUT = "$($case.Name).exe"
+            @{ Name = "dummy_notls"; Dummy = "1"; Notls = "1" },
+            @{ Name = "nodummy_notls"; Dummy = "0"; Notls = "1" },
+            @{ Name = "dummy_tls"; Dummy = "1"; Notls = "0" })) {
+            $env:PE_PATCH_DUMMY = $case.Dummy; $env:PE_PATCH_NOTLS = $case.Notls; $env:OUT = "$($case.Name).exe"
             bash build_cross.sh
             $r = TryRun "$($case.Name).exe"
             Write-Host "PROBE $($case.Name) runs=$r"
           }
-          Remove-Item Env:PE_PATCH_NOTLS, Env:PE_PATCH_VSZ, Env:PE_PATCH_RSZ -ErrorAction SilentlyContinue
+          Remove-Item Env:PE_PATCH_DUMMY, Env:PE_PATCH_NOTLS -ErrorAction SilentlyContinue
           Write-Host "RESULT patched=$patchedRuns"
           if (-not $patchedRuns) { exit 1 }
 
