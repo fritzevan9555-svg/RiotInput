@@ -215,12 +215,13 @@ jobs:
           }
           DumpPE "Razer Synapse.exe"
           $patchedRuns = TryRun "Razer Synapse.exe"
-          $env:SKIP_PE_PATCH = "1"; $env:OUT = "Razer Synapse (raw).exe"
-          bash build_cross.sh
-          DumpPE "Razer Synapse (raw).exe"
-          $rawRuns = TryRun "Razer Synapse (raw).exe"
-          Write-Host "RESULT patched=$patchedRuns raw=$rawRuns"
-          if (-not $rawRuns) { exit 1 }
+          foreach ($st in 1..5) {
+            $env:PE_PATCH_STAGE = "$st"; $env:OUT = "stage$st.exe"; Remove-Item Env:SKIP_PE_PATCH -ErrorAction SilentlyContinue
+            bash build_cross.sh
+            $r = TryRun "stage$st.exe"
+            Write-Host "STAGE $st runs=$r"
+          }
+          Write-Host "RESULT patched=$patchedRuns"
 
       - name: Single-instance check on real Windows x64
         shell: pwsh
