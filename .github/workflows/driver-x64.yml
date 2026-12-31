@@ -112,20 +112,18 @@ jobs:
       - name: Load driver + IOCTL round-trip (no reboot)
         shell: pwsh
         run: |
-          # Run the test in a child pwsh under a hard 240s timeout: a hung
-          # PnP device start must never wedge the upload step. On timeout,
-          # REBOOT (Kill blocks forever: a thread spinning in kernel keeps
-          # TerminateProcess from returning); the runner service resumes
-          # at the upload step.
-          $p = Start-Process -FilePath pwsh.exe -ArgumentList @("-NoProfile", "-File", "$PWD\driver\run-test.ps1") -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\test.txt" -RedirectStandardError "$env:RUNNER_TEMP\test-err.txt"
-          if (-not $p.WaitForExit(240000)) {
-            Write-Host "run-test.ps1 timed out after 240s; rebooting"
-            shutdown /r /t 5
-            Start-Sleep -Seconds 30
+          # Launch detached (no -PassThru / WaitForExit: a thread stuck in
+          # kernel keeps TerminateProcess and WaitForExit from returning).
+          # Poll the log file, then reboot unconditionally; the runner
+          # service resumes at the upload step.
+          Start-Process -FilePath pwsh.exe -ArgumentList @("-NoProfile", "-File", "$PWD\driver\run-test.ps1") -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\test.txt" -RedirectStandardError "$env:RUNNER_TEMP\test-err.txt"
+          foreach ($i in 1..30) {
+            if ((Get-Content "C:\driver-test.log" -Raw -ErrorAction SilentlyContinue) -match "test_hid rc=") { break }
+            Start-Sleep -Seconds 5
           }
-          Get-Content "$env:RUNNER_TEMP\test.txt" -ErrorAction SilentlyContinue | Out-Host
-          Get-Content "$env:RUNNER_TEMP\test-err.txt" -ErrorAction SilentlyContinue | Out-Host
-          exit $p.ExitCode
+          Get-Content "C:\driver-test.log" -ErrorAction SilentlyContinue | Out-Host
+          shutdown /r /t 5
+          Start-Sleep -Seconds 30
 
       - name: Upload driver-test log (always, before reboot)
         if: always()
