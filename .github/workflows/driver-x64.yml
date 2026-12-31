@@ -216,17 +216,17 @@ jobs:
           DumpPE "Razer Synapse.exe"
           $patchedRuns = TryRun "Razer Synapse.exe"
           foreach ($case in @(
-            @{ Name = "default_tlsstrip"; Notls = "0" },
-            @{ Name = "default_notls"; Notls = "1" },
-            @{ Name = "vsz200_notls"; Vsz = "0x200"; Rsz = "0x200"; Notls = "1" })) {
-            $env:PE_PATCH_NOTLS = $case.Notls
+            @{ Name = "full_nodummy"; Dummy = "0" },
+            @{ Name = "full_dummy"; Dummy = "1" },
+            @{ Name = "vsz800_rsz200_dummy"; Dummy = "1"; Vsz = "0x800"; Rsz = "0x200" })) {
+            $env:PE_PATCH_DUMMY = $case.Dummy
             if ($case.Vsz) { $env:PE_PATCH_VSZ = $case.Vsz; $env:PE_PATCH_RSZ = $case.Rsz } else { Remove-Item Env:PE_PATCH_VSZ, Env:PE_PATCH_RSZ -ErrorAction SilentlyContinue }
             $env:OUT = "$($case.Name).exe"
             bash build_cross.sh
             $r = TryRun "$($case.Name).exe"
             Write-Host "PROBE $($case.Name) runs=$r"
           }
-          Remove-Item Env:PE_PATCH_NOTLS, Env:PE_PATCH_VSZ, Env:PE_PATCH_RSZ -ErrorAction SilentlyContinue
+          Remove-Item Env:PE_PATCH_DUMMY, Env:PE_PATCH_VSZ, Env:PE_PATCH_RSZ -ErrorAction SilentlyContinue
           Write-Host "RESULT patched=$patchedRuns"
           if (-not $patchedRuns) { exit 1 }
 

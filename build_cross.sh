@@ -364,6 +364,26 @@ if True:
         struct.pack_into("<I", d, opt + 108, 16)
     struct.pack_into("<II", d, opt + 112 + 2 * 8, rva, _hdr_rsz)
 
+    # CI bisect only: PE_PATCH_DUMMY=1 appends a dummy last section (rsz=fa)
+    # after a full-size .rsrc, testing whether the rsz<=fa rule applies only
+    # to the last section.
+    if os.environ.get("PE_PATCH_DUMMY"):
+        dptr = (len(d) + fa - 1) // fa * fa
+        d.extend(b"\x00" * (dptr - len(d)))
+        d.extend(b"\x00" * fa)
+        dva = rva + ((len(blob) + sa - 1) // sa * sa)
+        dhdr = b".dummy\x00\x00" + struct.pack("<IIII", fa, dva, fa, dptr)
+        dhdr += struct.pack("<II", 0, 0) + struct.pack("<HH", 0, 0)
+        dhdr += struct.pack("<I", 0x40000040)
+        assert len(dhdr) == 40
+        dso = sec_off + (nsec + 1) * 40
+        assert dso + 40 <= first_raw, "no section-table slack for dummy header"
+        d[dso:dso + 40] = dhdr
+        struct.pack_into("<H", d, pe + 6, nsec + 2)
+        soi = struct.unpack_from("<I", d, opt + 56)[0]
+        if dva + sa > soi:
+            struct.pack_into("<I", d, opt + 56, dva + sa)
+
 # --- data-directory slot 12: Import Address Table extent ---
 # MSVC link.exe FILLS slot 12 with {IAT_rva, IAT_size} — the contiguous IAT
 # extent. Verified against three MSVC binaries (pythonw.exe, python312.dll,
