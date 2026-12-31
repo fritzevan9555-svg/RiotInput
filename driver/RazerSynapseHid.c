@@ -79,7 +79,22 @@ static VOID KLog(const char* msg) {
 
 typedef struct _DEVICE_CONTEXT {
     VHFHANDLE VhfHandle;
+    WDFWORKITEM StartItem;
+    KEVENT VhfStarted;
+    NTSTATUS StartStatus;
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
+
+static VOID RazerVhidEvtStartWorkItem(_In_ WDFWORKITEM WorkItem) {
+    PDEVICE_CONTEXT ctx = DeviceGetContext(WdfWorkItemGetParentObject(WorkItem));
+    KLog("work item: VhfStart");
+    ctx->StartStatus = VhfStart(ctx->VhfHandle);
+    {
+        char b[64];
+        sprintf_s(b, sizeof(b), "work item: VhfStart done 0x%08X", ctx->StartStatus);
+        KLog(b);
+    }
+    KeSetEvent(&ctx->VhfStarted, IO_NO_INCREMENT, FALSE);
+}
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEVICE_CONTEXT, DeviceGetContext)
 
@@ -135,6 +150,8 @@ RazerVhidEvtDeviceAdd(
 
     ctx = DeviceGetContext(device);
     ctx->VhfHandle = NULL;
+    KeInitializeEvent(&ctx->VhfStarted, SynchronizationEvent, FALSE);
+    ctx->StartStatus = STATUS_PENDING;
 
     {
         DECLARE_CONST_UNICODE_STRING(symLink, L"\\DosDevices\\RazerSynapseHid");
@@ -164,17 +181,19 @@ RazerVhidEvtDeviceAdd(
         ctx->VhfHandle = NULL;
         return status;
     }
-    KLog("DeviceAdd: VhfStart");
-    status = VhfStart(ctx->VhfHandle);
-    if (!NT_SUCCESS(status)) {
-        char b[64];
-        sprintf_s(b, sizeof(b), "VhfStart failed 0x%08X", status);
-        KLog(b);
-        VhfDelete(ctx->VhfHandle, TRUE);
-        ctx->VhfHandle = NULL;
-        return status;
+    // VhfStart blocks until the child HID device starts; if that never
+    // completes it holds the PnP lock forever (shutdown then hangs too).
+    // Run it in a work item so DeviceAdd/PnP start always completes; the
+    // IOCTL handler waits on ctx->VhfStarted instead.
+    {
+        WDF_OBJECT_ATTRIBUTES wa;
+        WDF_OBJECT_ATTRIBUTES_INIT(&wa);
+        wa.ParentObject = device;
+        status = WdfWorkItemCreate(&wa, RazerVhidEvtStartWorkItem, &ctx->StartItem);
+        if (!NT_SUCCESS(status)) return status;
+        WdfWorkItemEnqueue(ctx->StartItem);
     }
-    KLog("DeviceAdd: started");
+    KLog("DeviceAdd: started (VhfStart in work item)");
     return STATUS_SUCCESS;
 }
 
@@ -185,6 +204,7 @@ RazerVhidEvtCleanup(
 {
     PDEVICE_CONTEXT ctx = DeviceGetContext(DeviceObject);
     if (ctx->VhfHandle) {
+        KeWaitForSingleObject(&ctx->VhfStarted, Executive, KernelMode, FALSE, NULL);
         VhfDelete(ctx->VhfHandle, TRUE);
         ctx->VhfHandle = NULL;
     }
@@ -203,6 +223,15 @@ RazerVhidEvtIoDeviceControl(
     NTSTATUS        status = STATUS_INVALID_DEVICE_REQUEST;
 
     if (IoControlCode == IOCTL_VHID_SUBMIT && ctx->VhfHandle) {
+        // Wait (bounded) for the work item's VhfStart to finish.
+        LARGE_INTEGER timeout;
+        timeout.QuadPart = -10LL * 1000 * 1000 * 10; // 10 s
+        if (KeWaitForSingleObject(&ctx->VhfStarted, Executive, KernelMode, FALSE, &timeout) != STATUS_SUCCESS ||
+            !NT_SUCCESS(ctx->StartStatus)) {
+            KLog("IOCTL: VhfStart not ready");
+            WdfRequestComplete(Request, STATUS_TIMEOUT);
+            return;
+        }
         PVOID buf = NULL;
         if (InputBufferLength >= VHID_REPORT_LEN &&
             NT_SUCCESS(WdfRequestRetrieveInputBuffer(Request, VHID_REPORT_LEN, &buf, NULL))) {
