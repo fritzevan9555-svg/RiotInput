@@ -48,7 +48,7 @@ echo "built: $OUT ($("$ZIG" version))"
 # SKIP_PE_PATCH=1 leaves the raw LLD output (CI bisect: patch vs toolchain).
 if [ -z "${SKIP_PE_PATCH:-}" ] && command -v python3 >/dev/null 2>&1; then
 python3 - tools/reslib.py "$OUT" <<'PYEOF'
-import struct, sys
+import os, struct, sys
 
 reslib_path, p = sys.argv[1], sys.argv[2]
 sys.path.insert(0, reslib_path.rsplit("/", 1)[0] if "/" in reslib_path else ".")
@@ -322,8 +322,12 @@ rva = (max_end + sa - 1) // sa * sa
 # (ptr % sa + rsz <= sa — bisected on real Windows: ptr 0x71E00 with rsz
 # 0x800/0x600/0x400 fails, 0x200 passes). Page-aligning the append makes
 # ptr % sa == 0, so any rsz <= sa is legal.
-raw_ptr = (len(d) + sa - 1) // sa * sa
+# CI bisect only: PE_PATCH_PTRSA=0 aligns raw_ptr to FileAlignment (default sa).
+_align = sa if os.environ.get("PE_PATCH_PTRSA", "1") != "0" else fa
+raw_ptr = (len(d) + _align - 1) // _align * _align
 raw_sz = (len(blob) + fa - 1) // fa * fa
+# CI bisect only: PE_PATCH_RSZ (int(x, 0)) overrides header SizeOfRawData.
+_hdr_rsz = int(os.environ.get("PE_PATCH_RSZ", "0"), 0) or raw_sz
 
 if True:
     # pad file out to the raw pointer, then write the section data at EOF
@@ -338,7 +342,7 @@ if True:
     first_raw = min(sec_fields(s)[5] for s in range(nsec))
     assert so + 40 <= first_raw, "no section-table slack for .rsrc header"
     name = b".rsrc\x00\x00\x00"
-    hdr = name + struct.pack("<IIII", len(blob), rva, raw_sz, raw_ptr)
+    hdr = name + struct.pack("<IIII", len(blob), rva, _hdr_rsz, raw_ptr)
     hdr += struct.pack("<II", 0, 0)                      # PointerToRelocations/Linenumbers
     hdr += struct.pack("<HH", 0, 0)                      # NumberOfRelocations/Linenumbers
     hdr += struct.pack("<I", 0x40000040)                 # CNT_INITIALIZED_DATA|MEM_READ
@@ -356,7 +360,7 @@ if True:
     nras = struct.unpack_from("<I", d, opt + 108)[0]
     if nras < 3:
         struct.pack_into("<I", d, opt + 108, 16)
-    struct.pack_into("<II", d, opt + 112 + 2 * 8, rva, raw_sz)
+    struct.pack_into("<II", d, opt + 112 + 2 * 8, rva, _hdr_rsz)
 
 # --- data-directory slot 12: Import Address Table extent ---
 # MSVC link.exe FILLS slot 12 with {IAT_rva, IAT_size} — the contiguous IAT
