@@ -215,11 +215,15 @@ jobs:
           }
           DumpPE "Razer Synapse.exe"
           $patchedRuns = TryRun "Razer Synapse.exe"
-          foreach ($rsz in @("0x200", "0x280", "0x300", "0x3FF", "0x400")) {
-            $env:PE_PATCH_RSZ = $rsz; $env:OUT = "rsz$rsz.exe"
+          foreach ($rsz in @("0x200", "0x400", "0x800")) {
+            $env:PE_PATCH_RSZ = $rsz; $env:OUT = "pad$rsz.exe"; Remove-Item Env:PE_PATCH_NOPAD -ErrorAction SilentlyContinue
             bash build_cross.sh
-            $r = TryRun "rsz$rsz.exe"
-            Write-Host "RSZ $rsz runs=$r"
+            $r = TryRun "pad$rsz.exe"
+            Write-Host "PAD RSZ $rsz runs=$r"
+            $env:PE_PATCH_NOPAD = "1"; $env:OUT = "nopad$rsz.exe"
+            bash build_cross.sh
+            $r = TryRun "nopad$rsz.exe"
+            Write-Host "NOPAD RSZ $rsz runs=$r"
           }
           Write-Host "RESULT patched=$patchedRuns"
 

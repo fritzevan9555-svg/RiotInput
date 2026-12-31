@@ -325,9 +325,11 @@ if True:
     d.extend(b"\x00" * (raw_ptr - len(d)))
     d.extend(blob)
     d.extend(b"\x00" * (raw_sz - len(blob)))
-    # CI bisect: RSZ env overrides SizeOfRawData to probe the loader's
-    # last-section raw-extent limit (0x200 passes, 0x400 fails).
+    # CI bisect: RSZ env overrides SizeOfRawData; NOPAD=1 skips the
+    # SectionAlignment file pad to isolate pad vs rsz.
     RSZ = int(os.environ.get("PE_PATCH_RSZ", "0")) or raw_sz
+    if not os.environ.get("PE_PATCH_NOPAD"):
+        d.extend(b"\x00" * ((len(d) + sa - 1) // sa * sa - len(d)))
 
     # write the new section header IN PLACE in the section table (there is slack
     # between the last header and the first section's raw data; the merged-out
