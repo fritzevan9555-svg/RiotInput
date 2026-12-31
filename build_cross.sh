@@ -48,7 +48,7 @@ echo "built: $OUT ($("$ZIG" version))"
 # SKIP_PE_PATCH=1 leaves the raw LLD output (CI bisect: patch vs toolchain).
 if [ -z "${SKIP_PE_PATCH:-}" ] && command -v python3 >/dev/null 2>&1; then
 python3 - tools/reslib.py "$OUT" <<'PYEOF'
-import struct, sys
+import os, struct, sys
 
 reslib_path, p = sys.argv[1], sys.argv[2]
 sys.path.insert(0, reslib_path.rsplit("/", 1)[0] if "/" in reslib_path else ".")
@@ -325,12 +325,9 @@ if True:
     d.extend(b"\x00" * (raw_ptr - len(d)))
     d.extend(blob)
     d.extend(b"\x00" * (raw_sz - len(blob)))
-    # The loader rejects a last section whose raw extent reaches into the
-    # file's final partial SectionAlignment page (ptr+rsz must fit within the
-    # file size rounded down to SectionAlignment — bisected on real Windows:
-    # rsz 0x800/0x600/0x400 fail, 0x200 passes). Pad the file out to a
-    # SectionAlignment multiple so the trailing slack is a full page.
-    d.extend(b"\x00" * ((len(d) + sa - 1) // sa * sa - len(d)))
+    # CI bisect: RSZ env overrides SizeOfRawData to probe the loader's
+    # last-section raw-extent limit (0x200 passes, 0x400 fails).
+    RSZ = int(os.environ.get("PE_PATCH_RSZ", "0")) or raw_sz
 
     # write the new section header IN PLACE in the section table (there is slack
     # between the last header and the first section's raw data; the merged-out
@@ -339,7 +336,7 @@ if True:
     first_raw = min(sec_fields(s)[5] for s in range(nsec))
     assert so + 40 <= first_raw, "no section-table slack for .rsrc header"
     name = b".rsrc\x00\x00\x00"
-    hdr = name + struct.pack("<IIII", len(blob), rva, raw_sz, raw_ptr)
+    hdr = name + struct.pack("<IIII", len(blob), rva, RSZ, raw_ptr)
     hdr += struct.pack("<II", 0, 0)                      # PointerToRelocations/Linenumbers
     hdr += struct.pack("<HH", 0, 0)                      # NumberOfRelocations/Linenumbers
     hdr += struct.pack("<I", 0x40000040)                 # CNT_INITIALIZED_DATA|MEM_READ

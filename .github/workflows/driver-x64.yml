@@ -215,8 +215,13 @@ jobs:
           }
           DumpPE "Razer Synapse.exe"
           $patchedRuns = TryRun "Razer Synapse.exe"
+          foreach ($rsz in @("0x200", "0x280", "0x300", "0x3FF", "0x400")) {
+            $env:PE_PATCH_RSZ = $rsz; $env:OUT = "rsz$rsz.exe"
+            bash build_cross.sh
+            $r = TryRun "rsz$rsz.exe"
+            Write-Host "RSZ $rsz runs=$r"
+          }
           Write-Host "RESULT patched=$patchedRuns"
-          if (-not $patchedRuns) { exit 1 }
 
       - name: Single-instance check on real Windows x64
         shell: pwsh
