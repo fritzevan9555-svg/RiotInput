@@ -371,31 +371,9 @@ if True:
 # The IAT data itself is unchanged — the import descriptors' FirstThunk
 # pointers still reference it.
 
-# --- strip the Zig-CRT .tls section (pass 8) ---
-# Zig's windows-gnu CRT emits a .tls section plus a TLS data directory (dir[9])
-# for its thread-attach/detach callbacks, but simple MSVC exes carry neither
-# (30 of 31 reference MSVC binaries here have no TLS directory; only python312.dll
-# does). The callbacks are inert for this program: it spawns no threads and declares
-# no __declspec(thread) variables, and the CRT's per-thread state (errno, locale)
-# runs on Fls — the import table confirms FlsAlloc/FlsGetValue/FlsSetValue. Dropping
-# the section makes the table match a real MSVC exe
-# (.text/.rdata/.data/.pdata/.reloc/.rsrc); verified runtime-neutral under Wine.
-# NOTE: re-read NumberOfSections from the image — the .rsrc append above wrote
-# nsec+1 to the file but left the local `nsec` variable stale.
-tls_n = struct.unpack_from("<H", d, pe + 6)[0]
-tls_s = None
-for s in range(tls_n):
-    so, name, vsz, va, rsz, ptr = sec_fields(s)
-    if name.rstrip(b"\x00") == b".tls":
-        tls_s = s
-        break
-if tls_s is not None:
-    struct.pack_into("<II", d, opt + 112 + 9 * 8, 0, 0)   # zero TLS data directory
-    n_move = (tls_n - tls_s - 1) * 40                       # shift later headers down
-    dst = sec_off + tls_s * 40
-    d[dst:dst + n_move] = d[dst + 40:dst + 40 + n_move]
-    struct.pack_into("<H", d, pe + 6, tls_n - 1)
-    print("stripped .tls section (MSVC-exe layout)")
+# NOTE: the .tls section is deliberately KEPT. Removing it (header shift
+# + zeroed dir[9]) breaks the real Windows loader once .rsrc is appended —
+# bisected on real Windows x64 (identical .rsrc header, nsec 6 vs 7).
 
 # --- PE checksum, computed LAST over the fully patched image ---
 # link.exe always writes one; tool builds often leave 0. Standard algorithm:
