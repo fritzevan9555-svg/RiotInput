@@ -111,6 +111,7 @@ jobs:
 
       - name: Load driver + IOCTL round-trip (no reboot)
         shell: pwsh
+        timeout-minutes: 3
         run: |
           # Launch detached (no -PassThru / WaitForExit: a thread stuck in
           # kernel keeps TerminateProcess and WaitForExit from returning).
@@ -121,13 +122,13 @@ jobs:
           SLog "launching run-test"
           Start-Process -FilePath "$PSHOME\pwsh.exe" -ArgumentList @("-NoProfile", "-File", "$PWD\driver\run-test.ps1") -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\test.txt" -RedirectStandardError "$env:RUNNER_TEMP\test-err.txt"
           SLog "launched; polling"
-          foreach ($i in 1..30) {
+          foreach ($i in 1..12) {
             if ((Get-Content "C:\driver-test.log" -Raw -ErrorAction SilentlyContinue) -match "test_hid rc=") { break }
             Start-Sleep -Seconds 5
           }
           SLog "poll done; rebooting"
           Get-Content "C:\driver-test.log" -ErrorAction SilentlyContinue | Out-Host
-          shutdown /f /r /t 5
+          shutdown /f /r /t 0
           Start-Sleep -Seconds 30
 
       - name: Upload driver-test log (always, before reboot)

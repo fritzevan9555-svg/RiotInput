@@ -7,8 +7,8 @@ $log = "C:\driver-test.log"
 Remove-Item $log -ErrorAction SilentlyContinue
 function Log([string]$m) { "$([DateTime]::UtcNow.ToString('HH:mm:ss')) $m" | Add-Content $log; Write-Host $m }
 Log "run-test start"
-& pnputil.exe /add-driver "$PWD\driver\RazerSynapseHid.inf" /install 2>&1 | ForEach-Object { Log $_ }
-Log "pnputil /install done"
+$pp = Start-Process -FilePath pnputil.exe -ArgumentList @("/add-driver", "$PWD\driver\RazerSynapseHid.inf", "/install") -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\pn.txt" -RedirectStandardError "$env:RUNNER_TEMP\pn-err.txt"
+if ($pp.WaitForExit(60000)) { Log "pnputil /install rc=$($pp.ExitCode)"; Get-Content "$env:RUNNER_TEMP\pn.txt" -ErrorAction SilentlyContinue | ForEach-Object { Log $_ }; Get-Content "$env:RUNNER_TEMP\pn-err.txt" -ErrorAction SilentlyContinue | ForEach-Object { Log $_ } } else { Log "pnputil /install still running after 60s (abandoned)" }
 foreach ($i in 1..10) {
   if ((Get-Content $log -Raw -ErrorAction SilentlyContinue) -match "DeviceAdd: started") { break }
   Start-Sleep -Seconds 2
