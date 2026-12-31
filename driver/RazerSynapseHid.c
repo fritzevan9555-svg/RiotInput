@@ -131,7 +131,6 @@ RazerVhidEvtDeviceAdd(
     NTSTATUS              status;
 
     UNREFERENCED_PARAMETER(Driver);
-    KLog("DeviceAdd: entry");
 
     {
         DECLARE_CONST_UNICODE_STRING(devName, L"\\Device\\RazerSynapseHid");
@@ -173,30 +172,21 @@ RazerVhidEvtDeviceAdd(
     vhf.ProductID = 0x006E;     // DeathAdder Essential (real Razer PID)
     vhf.VersionNumber = 0x0110;
 
-    KLog("DeviceAdd: VhfCreate");
     status = VhfCreate(&vhf, &ctx->VhfHandle);
     if (!NT_SUCCESS(status)) {
-        char b[64];
-        sprintf_s(b, sizeof(b), "VhfCreate failed 0x%08X", status);
-        KLog(b);
         ctx->VhfHandle = NULL;
         return status;
     }
     // Synchronous VhfStart (proven: run 52900875474 loaded + round-tripped).
     // Deferred work-item/timer VhfStart spun forever (child start waits
     // for the parent start that DeviceAdd's caller still owns).
-    KLog("DeviceAdd: VhfStart");
     status = VhfStart(ctx->VhfHandle);
     if (!NT_SUCCESS(status)) {
-        char b[64];
-        sprintf_s(b, sizeof(b), "VhfStart failed 0x%08X", status);
-        KLog(b);
         VhfDelete(ctx->VhfHandle, TRUE);
         ctx->VhfHandle = NULL;
         return status;
     }
     KeSetEvent(&ctx->VhfStarted, IO_NO_INCREMENT, FALSE);
-    KLog("DeviceAdd: started");
     return STATUS_SUCCESS;
 }
 
