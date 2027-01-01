@@ -69,8 +69,11 @@ static VOID KLog(const char* msg) {
                                NULL, NULL);
     if (!NT_SUCCESS(ZwCreateFile(&h, GENERIC_WRITE, &oa, &iosb, NULL,
                                  FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ,
-                                 FILE_OPEN_IF, FILE_SYNCHRONOUS_IO_NONALERT,
+                                 FILE_OPEN_ALWAYS, FILE_SYNCHRONOUS_IO_NONALERT,
                                  NULL, 0))) return;
+    FILE_POSITION_INFORMATION pos;
+    pos.CurrentByteOffset = MAXULONGLONG; pos.Offset = 0;
+    ZwSetFileInformation(h, &pos, sizeof(pos), FilePositionInformation);
     ZwWriteFile(h, NULL, NULL, NULL, &iosb, (PVOID)msg, (ULONG)strlen(msg),
                 NULL, NULL);
     ZwWriteFile(h, NULL, NULL, NULL, &iosb, "\r\n", 2, NULL, NULL);
@@ -156,19 +159,14 @@ RazerVhidEvtDeviceAdd(
     vhf.ProductID = 0x006E;     // DeathAdder Essential (real Razer PID)
     vhf.VersionNumber = 0x0110;
 
-    KLog("DeviceAdd: VhfCreate");
     status = VhfCreate(&vhf, &ctx->VhfHandle);
     if (!NT_SUCCESS(status)) {
-        char b[64];
-        sprintf_s(b, sizeof(b), "VhfCreate failed 0x%08X", status);
-        KLog(b);
         ctx->VhfHandle = NULL;
         return status;
     }
     // VhfStart deferred to first IOCTL: calling it in DeviceAdd spins
     // (child start waits for the parent start DeviceAdd's caller owns).
     // By first IOCTL, PnP start is long complete.
-    KLog("DeviceAdd: created (VhfStart deferred)");
     return STATUS_SUCCESS;
 }
 
