@@ -241,3 +241,5 @@ RazerVhidEvtIoDeviceControl(
     if (NT_SUCCESS(status)) WdfRequestSetInformation(Request, VHID_REPORT_LEN);
     WdfRequestComplete(Request, status);
 }
+
+// bisect: VhfCreate removed (run 53127306404 was cancelled at download)
