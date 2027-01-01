@@ -118,28 +118,16 @@ RazerVhidEvtDeviceAdd(
 
     UNREFERENCED_PARAMETER(Driver);
 
-    {
-        DECLARE_CONST_UNICODE_STRING(devName, L"\\Device\\RazerSynapseHid");
-        DECLARE_CONST_UNICODE_STRING(sddl,
-            L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;WD)");
-        status = WdfDeviceInitAssignName(DeviceInit, &devName);
-        if (!NT_SUCCESS(status)) return status;
-        status = WdfDeviceInitAssignSDDLString(DeviceInit, &sddl);
-        if (!NT_SUCCESS(status)) return status;
-    }
-
+    // BISECT: WdfDeviceCreate only, no name/SDDL/queue/VHF/KLog.
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attrs, DEVICE_CONTEXT);
     attrs.EvtCleanupCallback = RazerVhidEvtCleanup;
 
     status = WdfDeviceCreate(&DeviceInit, &attrs, &device);
     if (!NT_SUCCESS(status)) return status;
 
-    // BISECT: WdfDeviceCreate only (no queue, no VHF, no KLog).
-    // If step 9 completes, hang is queue/VHF/KLog; else WdfDeviceCreate/name/SDDL.
     (void)qcfg;
     (void)queue;
     (void)vhf;
-    (void)status;
     ctx = DeviceGetContext(device);
     ctx->VhfHandle = NULL;
     return STATUS_SUCCESS;
