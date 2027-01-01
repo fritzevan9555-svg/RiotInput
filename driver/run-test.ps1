@@ -6,10 +6,6 @@
 $log = "C:\driver-test.log"
 Remove-Item $log -ErrorAction SilentlyContinue
 function Log([string]$m) { "$([DateTime]::UtcNow.ToString('HH:mm:ss')) $m" | Add-Content $log; Write-Host $m }
-# BISECT: trivial run-test (log only, exit 0).
-# If step 9 completes, hang is in pnputil/sc/test_hid below.
-Log "run-test trivial (bisect)"
-exit 0
 Log "run-test start"
 # Bugcheck-loop breaker: if a previous boot already ran pnputil (and the
 # machine bugchecked), skip it and just report LastBugCheck. The flag

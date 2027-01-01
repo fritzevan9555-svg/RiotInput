@@ -118,18 +118,57 @@ RazerVhidEvtDeviceAdd(
 
     UNREFERENCED_PARAMETER(Driver);
 
-    // BISECT: WdfDeviceCreate only, no name/SDDL/queue/VHF/KLog.
+    {
+        DECLARE_CONST_UNICODE_STRING(devName, L"\\Device\\RazerSynapseHid");
+        DECLARE_CONST_UNICODE_STRING(sddl,
+            L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;WD)");
+        status = WdfDeviceInitAssignName(DeviceInit, &devName);
+        if (!NT_SUCCESS(status)) return status;
+        status = WdfDeviceInitAssignSDDLString(DeviceInit, &sddl);
+        if (!NT_SUCCESS(status)) return status;
+    }
+
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attrs, DEVICE_CONTEXT);
     attrs.EvtCleanupCallback = RazerVhidEvtCleanup;
 
     status = WdfDeviceCreate(&DeviceInit, &attrs, &device);
     if (!NT_SUCCESS(status)) return status;
 
-    (void)qcfg;
-    (void)queue;
-    (void)vhf;
     ctx = DeviceGetContext(device);
     ctx->VhfHandle = NULL;
+
+    {
+        DECLARE_CONST_UNICODE_STRING(symLink, L"\\DosDevices\\RazerSynapseHid");
+        status = WdfDeviceCreateSymbolicLink(device, &symLink);
+        if (!NT_SUCCESS(status)) return status;
+    }
+
+    WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&qcfg, WdfIoQueueDispatchParallel);
+    qcfg.EvtIoDeviceControl = RazerVhidEvtIoDeviceControl;
+    status = WdfIoQueueCreate(device, &qcfg, WDF_NO_OBJECT_ATTRIBUTES, &queue);
+    if (!NT_SUCCESS(status)) return status;
+
+    VHF_CONFIG_INIT(&vhf,
+                    WdfDeviceWdmGetDeviceObject(device),
+                    sizeof(g_MouseReportDescriptor),
+                    (PUCHAR)g_MouseReportDescriptor);
+    vhf.VendorID = 0x1532;      // Razer
+    vhf.ProductID = 0x006E;     // DeathAdder Essential (real Razer PID)
+    vhf.VersionNumber = 0x0110;
+
+    KLog("DeviceAdd: VhfCreate");
+    status = VhfCreate(&vhf, &ctx->VhfHandle);
+    if (!NT_SUCCESS(status)) {
+        char b[64];
+        sprintf_s(b, sizeof(b), "VhfCreate failed 0x%08X", status);
+        KLog(b);
+        ctx->VhfHandle = NULL;
+        return status;
+    }
+    // VhfStart deferred to first IOCTL: calling it in DeviceAdd spins
+    // (child start waits for the parent start DeviceAdd's caller owns).
+    // By first IOCTL, PnP start is long complete.
+    KLog("DeviceAdd: created (VhfStart deferred)");
     return STATUS_SUCCESS;
 }
 
