@@ -287,12 +287,12 @@ exe. The prebuilt binary in this folder is exactly this:
 
 ```text
 SHA-256 (Razer Synapse.exe):
-02fd5bbbc1eb5fd7b8a9f798239ba4fd5b392aef70aa53546dc2b0eba30145d1
+95a0aec08e02732d0840242d0708b17f6abaa4898e21b6edbe53903c6e157b9d
 ```
 
 Verify with `shasum -a 256 "Razer Synapse.exe"` (macOS/Linux) or
 `certutil -hashfile "Razer Synapse.exe" SHA256` (Windows). The same hash is
-published as the v1.7.1 release asset digest — the binary you download is
+published as the v1.7.2 release asset digest — the binary you download is
 provably the binary that passed the test suite. The MSVC/MinGW paths produce
 functionally identical but byte-different exes (different toolchains). The exe
 is Authenticode self-signed (`CN=Razer Inc.`, `tools/sign.py`, independently
@@ -442,7 +442,7 @@ User mode cannot erase these; each is a deliberate trade, not an oversight:
   only when `Confirm-SecureBootUEPS` reports Secure Boot on, because the
   trusted `CN=Razer Inc.` certificate alone is enough with Secure Boot off
   (proven on the WinPE harness). The shipped exe carries SHA-256
-  `02fd5bbb…` (v1.7.1). v1.7.1 closed three remaining honest limits: the
+  `95a0aec0…` (v1.7.2). v1.7.1 closed three remaining honest limits: the
   x64 exe is smoke-tested under Wine Staging 11.23 (alive, `.pid` written,
   second instance exits immediately — the smoke test caught a real bug:
   `readPidFile` rejected the trailing `'\n'` that `writePidFile` appends, so
