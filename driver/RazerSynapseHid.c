@@ -156,19 +156,11 @@ RazerVhidEvtDeviceAdd(
     vhf.ProductID = 0x006E;     // DeathAdder Essential (real Razer PID)
     vhf.VersionNumber = 0x0110;
 
-    KLog("DeviceAdd: VhfCreate");
-    status = VhfCreate(&vhf, &ctx->VhfHandle);
-    if (!NT_SUCCESS(status)) {
-        char b[64];
-        sprintf_s(b, sizeof(b), "VhfCreate failed 0x%08X", status);
-        KLog(b);
-        ctx->VhfHandle = NULL;
-        return status;
-    }
-    // VhfStart deferred to first IOCTL: calling it in DeviceAdd spins
-    // (child start waits for the parent start DeviceAdd's caller owns).
-    // By first IOCTL, PnP start is long complete.
-    KLog("DeviceAdd: created (VhfStart deferred)");
+    // BISECT: VhfCreate removed too (only WdfDeviceCreate + queue remain).
+    // If step 9 completes, VhfCreate is the hang.
+    (void)vhf;
+    (void)status;
+    KLog("DeviceAdd: no VHF (bisect)");
     return STATUS_SUCCESS;
 }
 
