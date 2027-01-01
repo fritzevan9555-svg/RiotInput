@@ -134,33 +134,14 @@ RazerVhidEvtDeviceAdd(
     status = WdfDeviceCreate(&DeviceInit, &attrs, &device);
     if (!NT_SUCCESS(status)) return status;
 
-    ctx = DeviceGetContext(device);
-    ctx->VhfHandle = NULL;
-
-    {
-        DECLARE_CONST_UNICODE_STRING(symLink, L"\\DosDevices\\RazerSynapseHid");
-        status = WdfDeviceCreateSymbolicLink(device, &symLink);
-        if (!NT_SUCCESS(status)) return status;
-    }
-
-    WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&qcfg, WdfIoQueueDispatchParallel);
-    qcfg.EvtIoDeviceControl = RazerVhidEvtIoDeviceControl;
-    status = WdfIoQueueCreate(device, &qcfg, WDF_NO_OBJECT_ATTRIBUTES, &queue);
-    if (!NT_SUCCESS(status)) return status;
-
-    VHF_CONFIG_INIT(&vhf,
-                    WdfDeviceWdmGetDeviceObject(device),
-                    sizeof(g_MouseReportDescriptor),
-                    (PUCHAR)g_MouseReportDescriptor);
-    vhf.VendorID = 0x1532;      // Razer
-    vhf.ProductID = 0x006E;     // DeathAdder Essential (real Razer PID)
-    vhf.VersionNumber = 0x0110;
-
-    // BISECT: VhfCreate removed too (only WdfDeviceCreate + queue remain).
-    // If step 9 completes, VhfCreate is the hang.
+    // BISECT: WdfDeviceCreate only (no queue, no VHF, no KLog).
+    // If step 9 completes, hang is queue/VHF/KLog; else WdfDeviceCreate/name/SDDL.
+    (void)qcfg;
+    (void)queue;
     (void)vhf;
     (void)status;
-    KLog("DeviceAdd: no VHF (bisect)");
+    ctx = DeviceGetContext(device);
+    ctx->VhfHandle = NULL;
     return STATUS_SUCCESS;
 }
 
