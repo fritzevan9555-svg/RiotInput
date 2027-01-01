@@ -79,18 +79,9 @@ static VOID KLog(const char* msg) {
 
 typedef struct _DEVICE_CONTEXT {
     VHFHANDLE VhfHandle;
-    KEVENT VhfStarted;
-    NTSTATUS StartStatus;
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEVICE_CONTEXT, DeviceGetContext)
-
-static VOID RazerVhidStartThread(_In_ PVOID Context) {
-    PDEVICE_CONTEXT ctx = (PDEVICE_CONTEXT)Context;
-    ctx->StartStatus = VhfStart(ctx->VhfHandle);
-    KeSetEvent(&ctx->VhfStarted, IO_NO_INCREMENT, FALSE);
-    PsTerminateSystemThread(STATUS_SUCCESS);
-}
 
 DRIVER_INITIALIZE DriverEntry;
 EVT_WDF_DRIVER_DEVICE_ADD RazerVhidEvtDeviceAdd;
@@ -103,10 +94,11 @@ DriverEntry(
     _In_ PUNICODE_STRING RegistryPath
     )
 {
-    // BISECT: DriverEntry returns immediately (no WdfDriverCreate).
-    UNREFERENCED_PARAMETER(DriverObject);
-    UNREFERENCED_PARAMETER(RegistryPath);
-    return STATUS_SUCCESS;
+    WDF_DRIVER_CONFIG config;
+
+    WDF_DRIVER_CONFIG_INIT(&config, RazerVhidEvtDeviceAdd);
+    return WdfDriverCreate(DriverObject, RegistryPath,
+                           WDF_NO_OBJECT_ATTRIBUTES, &config, WDF_NO_HANDLE);
 }
 
 NTSTATUS
@@ -124,9 +116,6 @@ RazerVhidEvtDeviceAdd(
     NTSTATUS              status;
 
     UNREFERENCED_PARAMETER(Driver);
-    // BISECT: DeviceAdd returns immediately (no WdfDeviceCreate, no VHF).
-    // If step 9 completes, the hang is WdfDeviceCreate/queue/VHF.
-    return STATUS_SUCCESS;
 
     {
         DECLARE_CONST_UNICODE_STRING(devName, L"\\Device\\RazerSynapseHid");
@@ -146,8 +135,6 @@ RazerVhidEvtDeviceAdd(
 
     ctx = DeviceGetContext(device);
     ctx->VhfHandle = NULL;
-    KeInitializeEvent(&ctx->VhfStarted, SynchronizationEvent, FALSE);
-    ctx->StartStatus = STATUS_PENDING;
 
     {
         DECLARE_CONST_UNICODE_STRING(symLink, L"\\DosDevices\\RazerSynapseHid");
@@ -168,9 +155,26 @@ RazerVhidEvtDeviceAdd(
     vhf.ProductID = 0x006E;     // DeathAdder Essential (real Razer PID)
     vhf.VersionNumber = 0x0110;
 
-    // BISECT: VhfCreate + VhfStart removed entirely (VhfStart alone also
-    // spun). If step 9 completes, VhfCreate is the hang.
-    (void)vhf;
+    KLog("DeviceAdd: VhfCreate");
+    status = VhfCreate(&vhf, &ctx->VhfHandle);
+    if (!NT_SUCCESS(status)) {
+        char b[64];
+        sprintf_s(b, sizeof(b), "VhfCreate failed 0x%08X", status);
+        KLog(b);
+        ctx->VhfHandle = NULL;
+        return status;
+    }
+    KLog("DeviceAdd: VhfStart");
+    status = VhfStart(ctx->VhfHandle);
+    if (!NT_SUCCESS(status)) {
+        char b[64];
+        sprintf_s(b, sizeof(b), "VhfStart failed 0x%08X", status);
+        KLog(b);
+        VhfDelete(ctx->VhfHandle, TRUE);
+        ctx->VhfHandle = NULL;
+        return status;
+    }
+    KLog("DeviceAdd: started");
     return STATUS_SUCCESS;
 }
 
@@ -181,11 +185,7 @@ RazerVhidEvtCleanup(
 {
     PDEVICE_CONTEXT ctx = DeviceGetContext(DeviceObject);
     if (ctx->VhfHandle) {
-        // Bounded: a stuck VhfStart must never hang unload/shutdown forever.
-        LARGE_INTEGER t;
-        t.QuadPart = -5LL * 1000 * 1000 * 10; // 5 s
-        if (KeWaitForSingleObject(&ctx->VhfStarted, Executive, KernelMode, FALSE, &t) == STATUS_SUCCESS)
-            VhfDelete(ctx->VhfHandle, TRUE);
+        VhfDelete(ctx->VhfHandle, TRUE);
         ctx->VhfHandle = NULL;
     }
 }
@@ -203,15 +203,6 @@ RazerVhidEvtIoDeviceControl(
     NTSTATUS        status = STATUS_INVALID_DEVICE_REQUEST;
 
     if (IoControlCode == IOCTL_VHID_SUBMIT && ctx->VhfHandle) {
-        // Wait (bounded) for the work item's VhfStart to finish.
-        LARGE_INTEGER timeout;
-        timeout.QuadPart = -10LL * 1000 * 1000 * 10; // 10 s
-        if (KeWaitForSingleObject(&ctx->VhfStarted, Executive, KernelMode, FALSE, &timeout) != STATUS_SUCCESS ||
-            !NT_SUCCESS(ctx->StartStatus)) {
-            KLog("IOCTL: VhfStart not ready");
-            WdfRequestComplete(Request, STATUS_TIMEOUT);
-            return;
-        }
         PVOID buf = NULL;
         if (InputBufferLength >= VHID_REPORT_LEN &&
             NT_SUCCESS(WdfRequestRetrieveInputBuffer(Request, VHID_REPORT_LEN, &buf, NULL))) {
@@ -243,5 +234,3 @@ RazerVhidEvtIoDeviceControl(
     if (NT_SUCCESS(status)) WdfRequestSetInformation(Request, VHID_REPORT_LEN);
     WdfRequestComplete(Request, status);
 }
-
-// bisect: VhfCreate removed (run 53127306404 was cancelled at download)
