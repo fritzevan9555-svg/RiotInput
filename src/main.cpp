@@ -378,7 +378,7 @@ static void loadConfig() {
     c.reactionMs = clampInt(haveIni ? iniInt("Trigger", "ReactionMs", c.reactionMs) : c.reactionMs, 0, 1000);
     c.jitterMs = clampInt(haveIni ? iniInt("Trigger", "JitterMs", c.jitterMs) : c.jitterMs, 0, 500);
     c.fireWhileVisible = haveIni ? iniInt("Trigger", "FireWhileVisible", c.fireWhileVisible ? 1 : 0) != 0 : c.fireWhileVisible;
-    c.burstCount = clampInt(haveIni ? iniInt("Trigger", "BurstCount", c.burstCount) : c.burstCount, 1, 40); // 0 would still fire one shot
+    c.burstCount = clampInt(haveIni ? iniInt("Trigger", "BurstCount", c.burstCount) : c.burstCount, 0, 40); // 0 = hold (default); lo=1 turned every ini 0 into burst-of-1
     c.burstDelayMs = clampInt(haveIni ? iniInt("Trigger", "BurstDelayMs", c.burstDelayMs) : c.burstDelayMs, 10, 1000);
 
     c.triggerVK = haveIni ? iniInt("Input", "TriggerVK", c.triggerVK) : c.triggerVK;
@@ -836,9 +836,12 @@ static bool hookSendBatch(INPUT* arr, UINT n) {
     // separate SendInput calls meant three install/drain cycles and a
     // 3x longer window for another consumer to install a hook above
     // ours mid-batch and see the injected flags.
-    if (g_llHook) InterlockedIncrement(&g_hookPending);
+    // Pending counts EVENTS, not batches: the hook decrements once per
+    // tagged event, so +1 per batch unhooked after the first event and
+    // left the rest of the batch un-stripped.
+    if (g_llHook) InterlockedExchangeAdd(&g_hookPending, (LONG)n);
     const UINT r = SendInput(n, arr, sizeof(INPUT));
-    if (g_llHook && r != n) InterlockedDecrement(&g_hookPending);
+    if (g_llHook && r != n) Inter ExchangeAdd(&g_hookPending, -(LONG)(n - r));
     return r == n;
 }
 
