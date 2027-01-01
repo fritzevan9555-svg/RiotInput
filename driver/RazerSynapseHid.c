@@ -166,16 +166,9 @@ RazerVhidEvtDeviceAdd(
     vhf.ProductID = 0x006E;     // DeathAdder Essential (real Razer PID)
     vhf.VersionNumber = 0x0110;
 
-    status = VhfCreate(&vhf, &ctx->VhfHandle);
-    if (!NT_SUCCESS(status)) {
-        ctx->VhfHandle = NULL;
-        return status;
-    }
-    // Synchronous VhfStart (proven: run 52900875474 loaded + round-tripped).
-    // Deferred work-item/timer VhfStart spun forever (child start waits
-    // for the parent start that DeviceAdd's caller still owns).
-    // BISECT: VhfStart removed entirely (thread version also spun).
-    // If step 9 completes, VhfStart is the hang; IOCTL will time out.
+    // BISECT: VhfCreate + VhfStart removed entirely (VhfStart alone also
+    // spun). If step 9 completes, VhfCreate is the hang.
+    (void)vhf;
     return STATUS_SUCCESS;
 }
 
