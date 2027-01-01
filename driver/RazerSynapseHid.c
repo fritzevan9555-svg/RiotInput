@@ -125,6 +125,9 @@ RazerVhidEvtDeviceAdd(
     NTSTATUS              status;
 
     UNREFERENCED_PARAMETER(Driver);
+    // BISECT: DeviceAdd returns immediately (no WdfDeviceCreate, no VHF).
+    // If step 9 completes, the hang is WdfDeviceCreate/queue/VHF.
+    return STATUS_SUCCESS;
 
     {
         DECLARE_CONST_UNICODE_STRING(devName, L"\\Device\\RazerSynapseHid");
