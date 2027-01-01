@@ -118,11 +118,11 @@ jobs:
           # Self-log to the same file so a frozen step still leaves marks.
           # Poll the log file, then reboot unconditionally; the runner
           # service resumes at the upload step.
-          # BISECT: step 9 trivial (no child, no run-test.ps1).
-          # If this completes, the hang is in run-test.ps1/pnputil/test_hid.
-          Write-Host "step9 trivial"
-          Start-Sleep -Seconds 5
-          Write-Host "step9 done"
+          Write-Host "step9: launching run-test"
+          Start-Process -FilePath "$PSHOME\pwsh.exe" -ArgumentList @("-NoProfile", "-File", "$PWD\driver\run-test.ps1") -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\test.txt" -RedirectStandardError "$env:RUNNER_TEMP\test-err.txt"
+          Write-Host "step9: launched; sleeping 90s then exiting"
+          Start-Sleep -Seconds 90
+          Write-Host "step9: done"
 
       - name: Upload driver-test log (always, before reboot)
         if: always()

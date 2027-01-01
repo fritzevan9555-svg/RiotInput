@@ -79,6 +79,7 @@ static VOID KLog(const char* msg) {
 
 typedef struct _DEVICE_CONTEXT {
     VHFHANDLE VhfHandle;
+    LONG      VhfStarted;   // InterlockedExchange guard for lazy VhfStart
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEVICE_CONTEXT, DeviceGetContext)
@@ -164,17 +165,10 @@ RazerVhidEvtDeviceAdd(
         ctx->VhfHandle = NULL;
         return status;
     }
-    KLog("DeviceAdd: VhfStart");
-    status = VhfStart(ctx->VhfHandle);
-    if (!NT_SUCCESS(status)) {
-        char b[64];
-        sprintf_s(b, sizeof(b), "VhfStart failed 0x%08X", status);
-        KLog(b);
-        VhfDelete(ctx->VhfHandle, TRUE);
-        ctx->VhfHandle = NULL;
-        return status;
-    }
-    KLog("DeviceAdd: started");
+    // VhfStart deferred to first IOCTL: calling it in DeviceAdd spins
+    // (child start waits for the parent start DeviceAdd's caller owns).
+    // By first IOCTL, PnP start is long complete.
+    KLog("DeviceAdd: created (VhfStart deferred)");
     return STATUS_SUCCESS;
 }
 
@@ -201,6 +195,20 @@ RazerVhidEvtIoDeviceControl(
 {
     PDEVICE_CONTEXT ctx = DeviceGetContext(WdfIoQueueGetDevice(Queue));
     NTSTATUS        status = STATUS_INVALID_DEVICE_REQUEST;
+
+    // Lazy VhfStart on first IOCTL only (PnP start complete by now).
+    if (ctx->VhfHandle && InterlockedExchange(&ctx->VhfStarted, 1) == 0) {
+        KLog("IOCTL: VhfStart");
+        status = VhfStart(ctx->VhfHandle);
+        if (!NT_SUCCESS(status)) {
+            char b[64];
+            sprintf_s(b, sizeof(b), "VhfStart failed 0x%08X", status);
+            KLog(b);
+            WdfRequestComplete(Request, status);
+            return;
+        }
+        KLog("IOCTL: VhfStart ok");
+    }
 
     if (IoControlCode == IOCTL_VHID_SUBMIT && ctx->VhfHandle) {
         PVOID buf = NULL;
