@@ -1,0 +1,232 @@
+name: driver-x64
+# Re-triggered 2026-12-31 after a runner-assignment failure.
+# Real x64 Windows host (GitHub windows-latest: Secure Boot on, admin).
+# Builds driver/RazerSynapseHid.sys with Zig + WDK NuGet packages, signs it,
+# enables test-signing (Secure Boot is on), reboots, installs the driver and
+# proves it loads and delivers IOCTL reports. Also smoke-tests the bot exe's
+# PID-file single-instance check on real Windows x64.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "driver/**"
+      - ".github/workflows/driver-x64.yml"
+      - "src/main.cpp"
+      - "build_cross.sh"
+jobs:
+  x64-driver-load:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Report Secure Boot state
+        shell: pwsh
+        run: |
+          # Confirm-SecureBootUEPS needs the ComputerManagement module, which
+          # the windows-latest image does not ship; read the registry state.
+          # windows-latest ships Secure Boot OFF (Azure runner images), so
+          # this is informational only: test-signing is enabled + rebooted
+          # anyway below, to exercise the Secure-Boot flow.
+          $sb = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State" `
+              -Name UEFISecureBootEnabled -ErrorAction Stop).UEFISecureBootEnabled
+          Write-Host "SecureBoot: $sb (0 = off on this runner image)"
+
+      - name: Download Zig 0.14.1 + WDK/SDK NuGet packages
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Invoke-WebRequest -Uri "https://ziglang.org/download/0.14.1/zig-x86_64-windows-0.14.1.zip" -OutFile "$env:RUNNER_TEMP\zig.zip"
+          Expand-Archive "$env:RUNNER_TEMP\zig.zip" -DestinationPath "$env:RUNNER_TEMP\zig" -Force
+          Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/microsoft.windows.wdk.x64/10.0.26100.3323/microsoft.windows.wdk.x64.10.0.26100.3323.nupkg" -OutFile "$env:RUNNER_TEMP\wdk.nupkg"
+          Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp/10.0.26100.3323/microsoft.windows.sdk.cpp.10.0.26100.3323.nupkg" -OutFile "$env:RUNNER_TEMP\sdk.nupkg"
+          Expand-Archive "$env:RUNNER_TEMP\wdk.nupkg" -DestinationPath "$env:RUNNER_TEMP\wdk" -Force
+          Expand-Archive "$env:RUNNER_TEMP\sdk.nupkg" -DestinationPath "$env:RUNNER_TEMP\sdk" -Force
+          "ZIG=$env:RUNNER_TEMP\zig\zig-x86_64-windows-0.14.1\zig.exe" | Out-File $env:GITHUB_ENV -Append
+          "PYTHON=python" | Out-File $env:GITHUB_ENV -Append
+
+      - name: Build driver + IOCTL harness
+        shell: bash
+        run: |
+          set -e
+          sh driver/build_driver.sh "$RUNNER_TEMP/wdk" "$RUNNER_TEMP/sdk"
+          "$ZIG" c++ -O2 -target x86_64-windows-gnu -o driver/test_hid.exe driver/test_hid.cpp
+          ls -la driver/RazerSynapseHid.sys driver/test_hid.exe
+
+      - name: Sign (timestamped, CN=Razer Inc.) and enable test-signing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # signtool /sha1 searches CurrentUser\My only, so create there and
+          # import the PFX (with private key) into LocalMachine\My too.
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=Razer Inc." `
+              -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddYears(5)
+          $pfx = "$env:RUNNER_TEMP\razer.pfx"
+          Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString "razer" -AsPlainText -Force) | Out-Null
+          Import-PfxCertificate -FilePath $pfx -Password (ConvertTo-SecureString "razer" -AsPlainText -Force) -CertStoreLocation Cert:\LocalMachine\My | Out-Null
+          $cer = "$env:RUNNER_TEMP\razer.cer"
+          Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" `
+              | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          & $signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /a /sha1 $cert.Thumbprint driver/RazerSynapseHid.sys
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed" }
+          $work = Join-Path $env:RUNNER_TEMP "pkg"
+          New-Item -ItemType Directory -Path $work -Force | Out-Null
+          Copy-Item driver/RazerSynapseHid.sys $work
+          Copy-Item driver/RazerSynapseHid.inf $work
+          $cat = Join-Path $work "RazerSynapseHid.cat"
+          New-FileCatalog -Path $work -CatalogFilePath $cat -CatalogVersion 2.0
+          & $signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /a /sha1 $cert.Thumbprint $cat
+          if ($LASTEXITCODE -ne 0) { throw "signtool cat failed" }
+          Copy-Item $cat driver/RazerSynapseHid.cat
+          bcdedit /set TESTSIGNING ON | Out-Null
+          Write-Host "test-signing on; rebooting..."
+          shutdown /r /t 5
+
+      - name: Wait for reboot (runner service resumes the job)
+        shell: pwsh
+        run: Start-Sleep -Seconds 2
+
+      - name: Store driver (no load)
+        shell: pwsh
+        run: |
+          # BISECT: no pnputil at all — driver never loads.
+          # If step 9 (trivial) completes, the hang is driver load/device-start.
+          Write-Host "step8 bisect: no pnputil"
+
+      - name: Load driver + IOCTL round-trip (no reboot)
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          # Launch detached (no -PassThru / WaitForExit: a thread stuck in
+          # kernel keeps TerminateProcess and WaitForExit from returning).
+          # Self-log to the same file so a frozen step still leaves marks.
+          # Poll the log file, then reboot unconditionally; the runner
+          # service resumes at the upload step.
+          # BISECT: step 9 trivial (no child). With step 8 also no pnputil,
+          # the driver never loads — if this completes, hang = driver load.
+          Write-Host "step9 trivial (no driver loaded)"
+          Start-Sleep -Seconds 5
+          Write-Host "step9 done"
+
+      - name: Upload driver-test log (always, before reboot)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: driver-test-log
+          path: C:\driver-test.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Reboot to unload driver
+        if: always()
+        shell: pwsh
+        run: shutdown /r /t 5
+
+      - name: Wait for reboot (runner service resumes the job)
+        if: always()
+        shell: pwsh
+        run: Start-Sleep -Seconds 2
+
+      - name: Read driver-test log + bugcheck (always)
+        if: always()
+        shell: pwsh
+        run: |
+          Get-Content "C:\driver-test.log" -ErrorAction SilentlyContinue | Out-Host
+          $cc = "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl"
+          Write-Host "LastBugCheck after reboot: $((Get-ItemProperty $cc -Name LastBugCheck -ErrorAction SilentlyContinue).LastBugCheck)"
+          Get-ItemProperty $cc -ErrorAction SilentlyContinue | Format-List | Out-Host
+          $log = Get-Content "C:\driver-test.log" -Raw -ErrorAction SilentlyContinue
+          if ($log -notmatch "test_hid rc=0") { throw "test_hid did not pass (see C:\driver-test.log)" }
+
+      - name: Cleanup driver (always)
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($a in @(@("stop", "RazerSynapseHid"), @("delete", "RazerSynapseHid"))) {
+            $p = Start-Process sc.exe -ArgumentList $a -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\sc.txt"
+            if (-not $p.WaitForExit(15000)) { $p.Kill(); Write-Host "sc $($a[0]) timed out" }
+            Get-Content "$env:RUNNER_TEMP\sc.txt" -ErrorAction SilentlyContinue | Out-Host
+          }
+          Get-Process pnputil, test_hid -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          # Unload the driver (sc delete does not unload it) so the
+          # checkout post-run can delete the workspace .sys.
+          shutdown /r /t 10
+
+      - name: Post-cleanup (always)
+        if: always()
+        shell: pwsh
+        run: Write-Host "post-cleanup machine rebooted, driver unloaded"
+
+  bot-single-instance:
+    # Separate job: no driver, no reboot — logs always survive.
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build bot exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # build_cross.sh's self-download keys off uname (MINGW64 on Git
+          # Bash), so fetch the Windows Zig zip here and pass ZIG.
+          Invoke-WebRequest -Uri "https://ziglang.org/download/0.14.1/zig-x86_64-windows-0.14.1.zip" -OutFile "$env:RUNNER_TEMP\zig.zip"
+          Expand-Archive "$env:RUNNER_TEMP\zig.zip" -DestinationPath "$env:RUNNER_TEMP\zig" -Force
+          $env:ZIG = "$env:RUNNER_TEMP\zig\zig-x86_64-windows-0.14.1\zig.exe"
+          bash build_cross.sh
+          Get-Item "Razer Synapse.exe" | Format-List Name, Length
+      - name: Probe exe (PE dump + patched vs raw bisect)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Write-Host "OS arch: $((Get-CimInstance Win32_OperatingSystem).OSArchitecture)"
+          $env:ZIG = "$env:RUNNER_TEMP\zig\zig-x86_64-windows-0.14.1\zig.exe"
+          function DumpPE([string]$f) {
+            $b = [IO.File]::ReadAllBytes($f)
+            Write-Host "$f sha256=$((Get-FileHash $f -Algorithm SHA256).Hash)"
+            $pe = [BitConverter]::ToInt32($b, 0x3C)
+            Write-Host "$f len=$($b.Length) sig=$([Text.Encoding]::ASCII.GetString($b, $pe, 4)) machine=0x$([BitConverter]::ToUInt16($b, $pe+4).ToString('X4')) nsec=$([BitConverter]::ToUInt16($b, $pe+6)) chars=0x$([BitConverter]::ToUInt16($b, $pe+22).ToString('X4'))"
+            $opt = $pe + 24
+            Write-Host "  magic=0x$([BitConverter]::ToUInt16($b, $opt).ToString('X4')) entry=0x$([BitConverter]::ToUInt32($b, $opt+16).ToString('X8')) imagebase=0x$([BitConverter]::ToUInt64($b, $opt+24).ToString('X16')) secAlign=0x$([BitConverter]::ToUInt32($b, $opt+32).ToString('X8')) fileAlign=0x$([BitConverter]::ToUInt32($b, $opt+36).ToString('X8')) SizeOfImage=0x$([BitConverter]::ToUInt32($b, $opt+56).ToString('X8')) SizeOfHeaders=0x$([BitConverter]::ToUInt32($b, $opt+60).ToString('X8')) subsystem=$([BitConverter]::ToUInt16($b, $opt+68)) dllchars=0x$([BitConverter]::ToUInt16($b, $opt+70).ToString('X4')) nRva=$([BitConverter]::ToUInt32($b, $opt+108))"
+            $optsz = [BitConverter]::ToUInt16($b, $pe+20)
+            $so = $opt + $optsz
+            for ($s = 0; $s -lt [BitConverter]::ToUInt16($b, $pe+6); $s++) {
+              $o = $so + $s*40
+              $nm = [Text.Encoding]::ASCII.GetString($b, $o, 8).TrimEnd([char]0)
+              Write-Host ("  sec {0} {1} vsz=0x{2:X8} va=0x{3:X8} rsz=0x{4:X8} ptr=0x{5:X8} chars=0x{6:X8}" -f $s, $nm, [BitConverter]::ToUInt32($b, $o+8), [BitConverter]::ToUInt32($b, $o+12), [BitConverter]::ToUInt32($b, $o+16), [BitConverter]::ToUInt32($b, $o+20), [BitConverter]::ToUInt32($b, $o+36))
+            }
+          }
+          function TryRun([string]$f) {
+            try {
+              $p = Start-Process -FilePath (Resolve-Path $f).Path -PassThru -NoNewWindow
+              if (-not $p.WaitForExit(5000)) { $p.Kill(); Write-Host "TRYRUN $f : RUNS (alive 5s)"; return $true }
+              Write-Host "TRYRUN $f : exited rc=$($p.ExitCode)"; return $false
+            } catch { Write-Host "TRYRUN $f : THREW $($_.Exception.Message)"; return $false }
+          }
+          DumpPE "Razer Synapse.exe"
+          $patchedRuns = TryRun "Razer Synapse.exe"
+          Write-Host "RESULT patched=$patchedRuns"
+          if (-not $patchedRuns) { exit 1 }
+
+      - name: Single-instance check on real Windows x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = (Resolve-Path "Razer Synapse.exe").Path
+          $pidFile = Join-Path (Split-Path $exe) "Razer Synapse.pid"
+          Remove-Item $pidFile -ErrorAction SilentlyContinue
+          $first = Start-Process -FilePath $exe -PassThru
+          $ok = $false
+          foreach ($i in 1..15) {
+            if (Test-Path $pidFile) { $ok = $true; break }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $ok) { throw "no .pid file after 15s" }
+          Write-Host "first pid file: $(Get-Content $pidFile)"
+          $second = Start-Process -FilePath $exe -PassThru
+          if (-not $second.WaitForExit(10000)) { throw "second instance did not exit in 10s" }
+          if ($first.HasExited) { throw "first instance died" }
+          Write-Host "second instance exited immediately; first still alive"
+          Stop-Process -Id $first.Id -Force
