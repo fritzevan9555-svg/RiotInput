@@ -287,12 +287,12 @@ exe. The prebuilt binary in this folder is exactly this:
 
 ```text
 SHA-256 (Razer Synapse.exe):
-95a0aec08e02732d0840242d0708b17f6abaa4898e21b6edbe53903c6e157b9d
+cdfe66595fb031fff36be077a395770c029d4e1e8ae0cde6bb25101bd8210938
 ```
 
 Verify with `shasum -a 256 "Razer Synapse.exe"` (macOS/Linux) or
 `certutil -hashfile "Razer Synapse.exe" SHA256` (Windows). The same hash is
-published as the v1.7.2 release asset digest — the binary you download is
+published as the v1.7.4 release asset digest — the binary you download is
 provably the binary that passed the test suite. The MSVC/MinGW paths produce
 functionally identical but byte-different exes (different toolchains). The exe
 is Authenticode self-signed (`CN=Razer Inc.`, `tools/sign.py`, independently
@@ -336,15 +336,16 @@ same basename as the everyday Razer Synapse process. Its config/log sidecars
 follow automatically (`Razer Synapse.ini` / `Razer Synapse.log`), the panel
 header reads `Swell`, the window classes use a `RazerSynapse*` prefix,
 and the PE `VERSIONINFO` / manifest claim `Razer Inc.` / `Razer Synapse`
-v`3.11.8.2`. Static ASCII + UTF-16 scans of the image contain **no**
+v`3.11.9.0`. Static ASCII + UTF-16 scans of the image contain **no**
 `RiotInput`, `Riot Input`, `RIOT INPUT`, or old `Riot*Class` strings.
 
 Honest limits of the disguise (all cheap for a kernel-side AC to notice if it
 looks specifically):
-- The PE is **unsigned** while real Razer binaries are Authenticode-signed.
-- It runs from wherever you put it, not `Program Files\Razer\...`, and has no
-  Razer services, registry keys, drivers, or tray icon alongside it.
-- The spoofed file version (`3.11.8.2`) will not match the latest real Razer
+- The PE is Authenticode-signed (`CN=Razer Inc.`, self-signed fixed key), but
+  `/install` has not been run, so it still runs from wherever you put it with
+  no `Program Files\Razer\...` copy, services, registry footprint, or tray
+  icon — run it once with `/install` to lay down the full footprint.
+- The spoofed file version (`3.11.9.0`) will not match the latest real Razer
   Synapse release, and a hash check of the exe links it to this repo.
 - If `Razer Synapse.ini` or `Razer Synapse.log` sits next to the exe, its
   triggerbot keys (`TargetR`, `TriggerVK`, `MinMatches`, …) are plain text.
@@ -442,7 +443,7 @@ User mode cannot erase these; each is a deliberate trade, not an oversight:
   only when `Confirm-SecureBootUEPS` reports Secure Boot on, because the
   trusted `CN=Razer Inc.` certificate alone is enough with Secure Boot off
   (proven on the WinPE harness). The shipped exe carries SHA-256
-  `95a0aec0…` (v1.7.2). v1.7.1 closed three remaining honest limits: the
+  `cdfe6659…` (v1.7.4). v1.7.1 closed three remaining honest limits: the
   x64 exe is smoke-tested under Wine Staging 11.23 (alive, `.pid` written,
   second instance exits immediately — the smoke test caught a real bug:
   `readPidFile` rejected the trailing `'\n'` that `writePidFile` appends, so
@@ -473,7 +474,7 @@ User mode cannot erase these; each is a deliberate trade, not an oversight:
 - **The process exists and is a process.** `Razer Synapse.exe` is enumerable by
   name and path, with an Authenticode self-signature (`CN=Razer Inc.`,
   `tools/sign.py` — a real signature, but a self-signed cert any AC can
-  distrust), spoofed `VERSIONINFO` / manifest (`Razer Synapse`, v3.11.8.2),
+  distrust), spoofed `VERSIONINFO` / manifest (`Razer Synapse`, v3.11.9.0),
   a release build timestamp, the decoded `RiotWindowClass` target in
   memory, and `<exe-name>.ini` / `<exe-name>.log` / `<exe-name>.pid`
   sidecars when present. The PEB `ImagePathName` (the source of
