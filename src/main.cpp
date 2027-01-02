@@ -72,6 +72,7 @@
 #endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <shellapi.h>
 #include <tlhelp32.h>
 
 #include <cctype>
@@ -144,8 +145,14 @@ struct Config {
                              // hDevice, no LLMHF_INJECTED, no LL hook at all.
                              // Falls back to SendInput if the driver is absent.
 
-    // [Target]
-    wchar_t windowClass[64] = {}; // default "RiotWindowClass", XOR-decoded at loadConfig
+    // [Target] — window class stored XOR-encoded (UTF-16LE bytes, same key
+    // as decodeIdent); decoded into a stack buffer only while FindWindow runs.
+    unsigned char windowClassEnc[128] = {};
+    size_t windowClassEncLen = 0;
+
+    // [Misc] — stealth mode: config from HKCU\Software\Razer\Synapse3,
+    // no .ini/.log/.pid files anywhere, single-instance via registry values.
+    bool stealth = true;
 
     // [Misc]
     bool showOverlay = false;  // headless default; ShowOverlay = 1 in the ini shows it
@@ -268,6 +275,83 @@ static IDENT_NOINLINE void decodeIdent(wchar_t* dst, size_t cap,
     dst[n] = 0;
 }
 
+// ---- XOR-encoded identifier blobs: every plain string below (ini section /
+// ---- key names, panel labels, tray class) lives in the image only as data.
+// ---- decodeKey/decodeLabel un-XOR with the same combined key as decodeIdent
+// ---- (IDENT_KEY ^ g_identKey); decoded strings exist only on the stack/heap
+// ---- while a caller holds them.
+static const unsigned char kX_Detection[] = {0xE3, 0xC2, 0xD3, 0xC2, 0xC4, 0xD3, 0xCE, 0xC8, 0xC9};
+static const unsigned char kX_Trigger[] = {0xF3, 0xD5, 0xCE, 0xC0, 0xC0, 0xC2, 0xD5};
+static const unsigned char kX_Input[] = {0xEE, 0xC9, 0xD7, 0xD2, 0xD3};
+static const unsigned char kX_Misc[] = {0xEA, 0xCE, 0xD4, 0xC4};
+static const unsigned char kX_Target[] = {0xF3, 0xC6, 0xD5, 0xC0, 0xC2, 0xD3};
+static const unsigned char kX_TargetR[] = {0xF3, 0xC6, 0xD5, 0xC0, 0xC2, 0xD3, 0xF5};
+static const unsigned char kX_TargetG[] = {0xF3, 0xC6, 0xD5, 0xC0, 0xC2, 0xD3, 0xE0};
+static const unsigned char kX_TargetB[] = {0xF3, 0xC6, 0xD5, 0xC0, 0xC2, 0xD3, 0xE5};
+static const unsigned char kX_Tolerance[] = {0xF3, 0xC8, 0xCB, 0xC2, 0xD5, 0xC6, 0xC9, 0xC4, 0xC2};
+static const unsigned char kX_SampleSize[] = {0xF4, 0xC6, 0xCA, 0xD7, 0xCB, 0xC2, 0xF4, 0xCE, 0xDD, 0xC2};
+static const unsigned char kX_MinMatches[] = {0xEA, 0xCE, 0xC9, 0xEA, 0xC6, 0xD3, 0xC4, 0xCF, 0xC2, 0xD4};
+static const unsigned char kX_RequireCenter[] = {0xF5, 0xC2, 0xD6, 0xD2, 0xCE, 0xD5, 0xC2, 0xE4, 0xC2, 0xC9, 0xD3, 0xC2, 0xD5};
+static const unsigned char kX_Mode[] = {0xEA, 0xC8, 0xC3, 0xC2};
+static const unsigned char kX_DelayMs[] = {0xE3, 0xC2, 0xCB, 0xC6, 0xDE, 0xEA, 0xD4};
+static const unsigned char kX_ReactionMs[] = {0xF5, 0xC2, 0xC6, 0xC4, 0xD3, 0xCE, 0xC8, 0xC9, 0xEA, 0xD4};
+static const unsigned char kX_JitterMs[] = {0xED, 0xCE, 0xD3, 0xD3, 0xC2, 0xD5, 0xEA, 0xD4};
+static const unsigned char kX_FireWhileVisible[] = {0xE1, 0xCE, 0xD5, 0xC2, 0xF0, 0xCF, 0xCE, 0xCB, 0xC2, 0xF1, 0xCE, 0xD4, 0xCE, 0xC5, 0xCB, 0xC2};
+static const unsigned char kX_BurstCount[] = {0xE5, 0xD2, 0xD5, 0xD4, 0xD3, 0xE4, 0xC8, 0xD2, 0xC9, 0xD3};
+static const unsigned char kX_BurstDelayMs[] = {0xE5, 0xD2, 0xD5, 0xD4, 0xD3, 0xE3, 0xC2, 0xCB, 0xC6, 0xDE, 0xEA, 0xD4};
+static const unsigned char kX_TriggerVK[] = {0xF3, 0xD5, 0xCE, 0xC0, 0xC0, 0xC2, 0xD5, 0xF1, 0xEC};
+static const unsigned char kX_FireKey[] = {0xE1, 0xCE, 0xD5, 0xC2, 0xEC, 0xC2, 0xDE};
+static const unsigned char kX_HideInjected[] = {0xEF, 0xCE, 0xC3, 0xC2, 0xEE, 0xC9, 0xCD, 0xC2, 0xC4, 0xD3, 0xC2, 0xC3};
+static const unsigned char kX_ShowRaw[] = {0xF4, 0xCF, 0xC8, 0xD0, 0xF5, 0xC6, 0xD0};
+static const unsigned char kX_MicroMove[] = {0xEA, 0xCE, 0xC4, 0xD5, 0xC8, 0xEA, 0xC8, 0xD1, 0xC2};
+static const unsigned char kX_HidMouse[] = {0xEF, 0xCE, 0xC3, 0xEA, 0xC8, 0xD2, 0xD4, 0xC2};
+static const unsigned char kX_ShowOverlay[] = {0xF4, 0xCF, 0xC8, 0xD0, 0xE8, 0xD1, 0xC2, 0xD5, 0xCB, 0xC6, 0xDE};
+static const unsigned char kX_OverlayX[] = {0xE8, 0xD1, 0xC2, 0xD5, 0xCB, 0xC6, 0xDE, 0xFF};
+static const unsigned char kX_OverlayY[] = {0xE8, 0xD1, 0xC2, 0xD5, 0xCB, 0xC6, 0xDE, 0xFE};
+static const unsigned char kX_LogToFile[] = {0xEB, 0xC8, 0xC0, 0xF3, 0xC8, 0xE1, 0xCE, 0xCB, 0xC2};
+static const unsigned char kX_ShowPanel[] = {0xF4, 0xCF, 0xC8, 0xD0, 0xF7, 0xC6, 0xC9, 0xC2, 0xCB};
+static const unsigned char kX_PanelVK[] = {0xF7, 0xC6, 0xC9, 0xC2, 0xCB, 0xF1, 0xEC};
+static const unsigned char kX_Stealth[] = {0xF4, 0xD3, 0xC2, 0xC6, 0xCB, 0xD3, 0xCF};
+static const unsigned char kX_WindowClass[] = {0xF0, 0xCE, 0xC9, 0xC3, 0xC8, 0xD0, 0xE4, 0xCB, 0xC6, 0xD4, 0xD4};
+
+static const unsigned char kL_0[] = {0xF3, 0xA7, 0xC8, 0xA7, 0xC0, 0xA7, 0xC0, 0xA7, 0xCB, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xCA, 0xA7, 0xC8, 0xA7, 0xC3, 0xA7, 0xC2, 0xA7};
+static const unsigned char kL_1[] = {0xF5, 0xA7, 0xC2, 0xA7, 0xD6, 0xA7, 0xD2, 0xA7, 0xCE, 0xA7, 0xD5, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xC4, 0xA7, 0xC2, 0xA7, 0xC9, 0xA7, 0xD3, 0xA7, 0xD5, 0xA7, 0xC2, 0xA7};
+static const unsigned char kL_2[] = {0xE1, 0xA7, 0xCE, 0xA7, 0xD5, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xD0, 0xA7, 0xCF, 0xA7, 0xCE, 0xA7, 0xCB, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xD1, 0xA7, 0xCE, 0xA7, 0xD4, 0xA7, 0xCE, 0xA7, 0xC5, 0xA7, 0xCB, 0xA7, 0xC2, 0xA7};
+static const unsigned char kL_3[] = {0xF4, 0xA7, 0xCF, 0xA7, 0xC8, 0xA7, 0xD0, 0xA7, 0x87, 0xA7, 0xC8, 0xA7, 0xD1, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0xCB, 0xA7, 0xC6, 0xA7, 0xDE, 0xA7};
+static const unsigned char kL_4[] = {0xEB, 0xA7, 0xC8, 0xA7, 0xC0, 0xA7, 0x87, 0xA7, 0xD3, 0xA7, 0xC8, 0xA7, 0x87, 0xA7, 0xC1, 0xA7, 0xCE, 0xA7, 0xCB, 0xA7, 0xC2, 0xA7};
+static const unsigned char kL_5[] = {0xE1, 0xA7, 0xCE, 0xA7, 0xD5, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xC5, 0xA7, 0xD2, 0xA7, 0xD3, 0xA7, 0xD3, 0xA7, 0xC8, 0xA7, 0xC9, 0xA7};
+static const unsigned char kL_6[] = {0xF3, 0xA7, 0xD5, 0xA7, 0xCE, 0xA7, 0xC0, 0xA7, 0xC0, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0x87, 0xA7, 0xCF, 0xA7, 0xC8, 0xA7, 0xD3, 0xA7, 0xCC, 0xA7, 0xC2, 0xA7, 0xDE, 0xA7};
+static const unsigned char kL_7[] = {0xEA, 0xA7, 0xCE, 0xA7, 0xC4, 0xA7, 0xD5, 0xA7, 0xC8, 0xA7, 0x8A, 0xA7, 0xCA, 0xA7, 0xC8, 0xA7, 0xD1, 0xA7, 0xC2, 0xA7};
+static const unsigned char kL_8[] = {0xEF, 0xA7, 0xEE, 0xA7, 0xE3, 0xA7, 0x87, 0xA7, 0xCA, 0xA7, 0xC8, 0xA7, 0xD2, 0xA7, 0xD4, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0x8F, 0xA7, 0xC3, 0xA7, 0xD5, 0xA7, 0xCE, 0xA7, 0xD1, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0x8E, 0xA7};
+static const unsigned char kL_9[] = {0xF3, 0xA7, 0xC8, 0xA7, 0xCB, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0xC6, 0xA7, 0xC9, 0xA7, 0xC4, 0xA7, 0xC2, 0xA7};
+static const unsigned char kL_10[] = {0xF4, 0xA7, 0xC6, 0xA7, 0xCA, 0xA7, 0xD7, 0xA7, 0xCB, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xD4, 0xA7, 0xCE, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7};
+static const unsigned char kL_11[] = {0xEA, 0xA7, 0xCE, 0xA7, 0xC9, 0xA7, 0x87, 0xA7, 0xCA, 0xA7, 0xC6, 0xA7, 0xD3, 0xA7, 0xC4, 0xA7, 0xCF, 0xA7, 0xC2, 0xA7, 0xD4, 0xA7};
+static const unsigned char kL_12[] = {0xE3, 0xA7, 0xC2, 0xA7, 0xCB, 0xA7, 0xC6, 0xA7, 0xDE, 0xA7};
+static const unsigned char kL_13[] = {0xED, 0xA7, 0xCE, 0xA7, 0xD3, 0xA7, 0xD3, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7};
+static const unsigned char kL_14[] = {0xE5, 0xA7, 0xD2, 0xA7, 0xD5, 0xA7, 0xD4, 0xA7, 0xD3, 0xA7, 0x87, 0xA7, 0xC4, 0xA7, 0xC8, 0xA7, 0xD2, 0xA7, 0xC9, 0xA7, 0xD3, 0xA7};
+static const unsigned char kL_15[] = {0xE5, 0xA7, 0xD2, 0xA7, 0xD5, 0xA7, 0xD4, 0xA7, 0xD3, 0xA7, 0x87, 0xA7, 0xC3, 0xA7, 0xC2, 0xA7, 0xCB, 0xA7, 0xC6, 0xA7, 0xDE, 0xA7};
+static const unsigned char kL_16[] = {0xF5, 0xA7, 0xC2, 0xA7, 0xC6, 0xA7, 0xC4, 0xA7, 0xD3, 0xA7, 0xCE, 0xA7, 0xC8, 0xA7, 0xC9, 0xA7};
+static const unsigned char s_trayCls[] = {0xF5, 0xA7, 0xC6, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7, 0xC6, 0xA7, 0xD7, 0xA7, 0xD4, 0xA7, 0xC2, 0xA7, 0xF3, 0xA7, 0xD5, 0xA7, 0xC6, 0xA7, 0xDE, 0xA7};
+static const unsigned char s_trayCls2[] = {0xF5, 0xA7, 0xC6, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7, 0xC6, 0xA7, 0xD7, 0xA7, 0xD4, 0xA7, 0xC2, 0xA7, 0xF3, 0xA7, 0xD5, 0xA7, 0xC6, 0xA7, 0xDE, 0xA7, 0x95, 0xA7};
+
+static std::string decodeKey(const unsigned char* blob, size_t n) {
+    std::string out;
+    out.resize(n);
+    for (size_t i = 0; i < n; ++i) out[i] = (char)(blob[i] ^ (IDENT_KEY ^ g_identKey));
+    return out;
+}
+static std::wstring decodeLabel(const unsigned char* blob, size_t bytes) {
+    std::wstring out;
+    for (size_t i = 0; i + 1 < bytes; i += 2)
+        out.push_back((wchar_t)((blob[i] ^ (IDENT_KEY ^ g_identKey)) |
+                                 ((unsigned short)(blob[i + 1] ^ (IDENT_KEY ^ g_identKey)) << 8)));
+    return out;
+}
+// DK(blob): decoded key as const char* — temporary lives until the full
+// expression ends, so every use stays inside one call.
+#define DK(blob) decodeKey(blob, sizeof(blob)).c_str()
+
+
 // --- tiny INI reader (self-parsed: the Win32 profile API caches file
 // --- contents, which would defeat hot-reload; this reads from disk) ---
 static std::map<std::string, std::map<std::string, std::string>> g_ini;
@@ -345,6 +429,74 @@ static void createPanel();
 // same every-load-path contract as the two helpers above.
 static void inputStealthSync();
 
+// ---- registry config (stealth mode): no ini file, no sidecars -----------
+static int regInt(const wchar_t* name, int def) {
+    HKEY hk = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Razer\\Synapse3", 0, KEY_READ, &hk) != ERROR_SUCCESS)
+        return def;
+    DWORD v = (DWORD)def, sz = sizeof(v);
+    if (RegGetValueW(hk, nullptr, name, RRF_RT_REG_DWORD, nullptr, &v, &sz) != ERROR_SUCCESS) v = (DWORD)def;
+    RegCloseKey(hk);
+    return (int)v;
+}
+static std::wstring regStr(const wchar_t* name, const std::wstring& def) {
+    HKEY hk = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Razer\\Synapse3", 0, KEY_READ, &hk) != ERROR_SUCCESS)
+        return def;
+    wchar_t buf[128] = {};
+    DWORD sz = sizeof(buf);
+    if (RegGetValueW(hk, nullptr, name, RRF_RT_REG_SZ, nullptr, buf, &sz) != ERROR_SUCCESS) { RegCloseKey(hk); return def; }
+    RegCloseKey(hk);
+    return std::wstring(buf);
+}
+static void regSet(const char* iniKey, int val) {
+    // Decoded on the stack only for the strcmp below; no plain ini key
+    // names live in the image (blobs kX_* are XOR data).
+    static const struct { const unsigned char* blob; size_t n; const wchar_t* reg; } m[] = {
+        {kX_TargetR, sizeof(kX_TargetR), L"R"}, {kX_TargetG, sizeof(kX_TargetG), L"G"}, {kX_TargetB, sizeof(kX_TargetB), L"B"},
+        {kX_Tolerance, sizeof(kX_Tolerance), L"Tol"}, {kX_SampleSize, sizeof(kX_SampleSize), L"Box"}, {kX_MinMatches, sizeof(kX_MinMatches), L"Min"},
+        {kX_RequireCenter, sizeof(kX_RequireCenter), L"RequireCenter"}, {kX_Mode, sizeof(kX_Mode), L"Mode"},
+        {kX_DelayMs, sizeof(kX_DelayMs), L"Delay"}, {kX_ReactionMs, sizeof(kX_ReactionMs), L"Reaction"}, {kX_JitterMs, sizeof(kX_JitterMs), L"Jitter"},
+        {kX_FireWhileVisible, sizeof(kX_FireWhileVisible), L"FireWhileVisible"}, {kX_BurstCount, sizeof(kX_BurstCount), L"Burst"},
+        {kX_BurstDelayMs, sizeof(kX_BurstDelayMs), L"BurstDelay"}, {kX_TriggerVK, sizeof(kX_TriggerVK), L"TriggerVK"},
+        {kX_FireKey, sizeof(kX_FireKey), L"FireKey"}, {kX_HideInjected, sizeof(kX_HideInjected), L"HideInjected"},
+        {kX_ShowRaw, sizeof(kX_ShowRaw), L"ShowRaw"}, {kX_MicroMove, sizeof(kX_MicroMove), L"MicroMove"}, {kX_HidMouse, sizeof(kX_HidMouse), L"HidMouse"},
+        {kX_ShowOverlay, sizeof(kX_ShowOverlay), L"ShowOverlay"}, {kX_OverlayX, sizeof(kX_OverlayX), L"OverlayX"}, {kX_OverlayY, sizeof(kX_OverlayY), L"OverlayY"},
+        {kX_LogToFile, sizeof(kX_LogToFile), L"LogToFile"}, {kX_ShowPanel, sizeof(kX_ShowPanel), L"ShowPanel"}, {kX_PanelVK, sizeof(kX_PanelVK), L"PanelVK"},
+        {kX_Stealth, sizeof(kX_Stealth), L"Stealth"},
+    };
+    for (const auto& e : m) if (std::strcmp(iniKey, decodeKey(e.blob, e.n).c_str()) == 0) {
+        HKEY hk = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Razer\\Synapse3", 0,
+                            nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
+            DWORD v = (DWORD)val;
+            RegSetValueExW(hk, e.reg, 0, REG_DWORD, (const BYTE*)&v, sizeof(v));
+            RegCloseKey(hk);
+        }
+        return;
+    }
+}
+static std::wstring regNameFor(const char* iniKey) {
+    if (!std::strcmp(iniKey, decodeKey(kX_TargetR, sizeof(kX_TargetR)).c_str())) return L"R";
+    if (!std::strcmp(iniKey, decodeKey(kX_TargetG, sizeof(kX_TargetG)).c_str())) return L"G";
+    if (!std::strcmp(iniKey, decodeKey(kX_TargetB, sizeof(kX_TargetB)).c_str())) return L"B";
+    if (!std::strcmp(iniKey, decodeKey(kX_Tolerance, sizeof(kX_Tolerance)).c_str())) return L"Tol";
+    if (!std::strcmp(iniKey, decodeKey(kX_SampleSize, sizeof(kX_SampleSize)).c_str())) return L"Box";
+    if (!std::strcmp(iniKey, decodeKey(kX_MinMatches, sizeof(kX_MinMatches)).c_str())) return L"Min";
+    if (!std::strcmp(iniKey, decodeKey(kX_DelayMs, sizeof(kX_DelayMs)).c_str())) return L"Delay";
+    if (!std::strcmp(iniKey, decodeKey(kX_ReactionMs, sizeof(kX_ReactionMs)).c_str())) return L"Reaction";
+    if (!std::strcmp(iniKey, decodeKey(kX_JitterMs, sizeof(kX_JitterMs)).c_str())) return L"Jitter";
+    if (!std::strcmp(iniKey, decodeKey(kX_BurstCount, sizeof(kX_BurstCount)).c_str())) return L"Burst";
+    if (!std::strcmp(iniKey, decodeKey(kX_BurstDelayMs, sizeof(kX_BurstDelayMs)).c_str())) return L"BurstDelay";
+    return std::wstring(iniKey, iniKey + std::strlen(iniKey));
+}
+static bool g_stealthActive = false; // set by loadConfig; gates ini writes
+// cfgInt: stealth -> registry, else ini (missing file -> default).
+static int cfgInt(const char* sec, const char* key, int def) {
+    if (g_stealthActive) return regInt(regNameFor(key).c_str(), def);
+    return iniInt(sec, key, def);
+}
+
 static void loadConfig() {
     // Config/log names follow the exe's own basename (Razer Synapse.ini/.log
     // for the shipped name), so no tool-named filename literal rides in the
@@ -362,50 +514,68 @@ static void loadConfig() {
     g_iniPath = (dir.empty() ? std::wstring() : dir + L"\\") + stem + L".ini";
 
     bool haveIni = parseIniFile(); // missing file -> all defaults
+    // Stealth flag comes from the ini itself (one read, then the ini is
+    // ignored in stealth); default ON.
+    const bool stealth = iniInt(DK(kX_Misc), DK(kX_Stealth), 1) != 0;
+    g_stealthActive = stealth;
     Config c;
+    c.stealth = stealth;
 
-    c.targetR = clampInt(haveIni ? iniInt("Detection", "TargetR", c.targetR) : c.targetR, 0, 255);
-    c.targetG = clampInt(haveIni ? iniInt("Detection", "TargetG", c.targetG) : c.targetG, 0, 255);
-    c.targetB = clampInt(haveIni ? iniInt("Detection", "TargetB", c.targetB) : c.targetB, 0, 255);
-    c.tolerance = clampInt(haveIni ? iniInt("Detection", "Tolerance", c.tolerance) : c.tolerance, 0, 765);
-    c.sampleSize = clampInt(haveIni ? iniInt("Detection", "SampleSize", c.sampleSize) : c.sampleSize, 1, 62);
+    c.targetR = clampInt(cfgInt(DK(kX_Detection), DK(kX_TargetR), c.targetR), 0, 255);
+    c.targetG = clampInt(cfgInt(DK(kX_Detection), DK(kX_TargetG), c.targetG), 0, 255);
+    c.targetB = clampInt(cfgInt(DK(kX_Detection), DK(kX_TargetB), c.targetB), 0, 255);
+    c.tolerance = clampInt(cfgInt(DK(kX_Detection), DK(kX_Tolerance), c.tolerance), 0, 765);
+    c.sampleSize = clampInt(cfgInt(DK(kX_Detection), DK(kX_SampleSize), c.sampleSize), 1, 62);
     if ((c.sampleSize & 1) == 0) c.sampleSize++; // odd, and never above 63
-    c.minMatches = clampInt(haveIni ? iniInt("Detection", "MinMatches", c.minMatches) : c.minMatches, 1, c.sampleSize * c.sampleSize);
-    c.requireCenter = haveIni ? iniInt("Detection", "RequireCenter", c.requireCenter ? 1 : 0) != 0 : c.requireCenter;
+    c.minMatches = clampInt(cfgInt(DK(kX_Detection), DK(kX_MinMatches), c.minMatches), 1, c.sampleSize * c.sampleSize);
+    c.requireCenter = cfgInt(DK(kX_Detection), DK(kX_RequireCenter), c.requireCenter ? 1 : 0) != 0;
 
-    c.fireMode = haveIni ? (iniInt("Trigger", "Mode", c.fireMode) != 0 ? 1 : 0) : c.fireMode;
-    c.delayMs = clampInt(haveIni ? iniInt("Trigger", "DelayMs", c.delayMs) : c.delayMs, 0, 2000);
-    c.reactionMs = clampInt(haveIni ? iniInt("Trigger", "ReactionMs", c.reactionMs) : c.reactionMs, 0, 1000);
-    c.jitterMs = clampInt(haveIni ? iniInt("Trigger", "JitterMs", c.jitterMs) : c.jitterMs, 0, 500);
-    c.fireWhileVisible = haveIni ? iniInt("Trigger", "FireWhileVisible", c.fireWhileVisible ? 1 : 0) != 0 : c.fireWhileVisible;
-    c.burstCount = clampInt(haveIni ? iniInt("Trigger", "BurstCount", c.burstCount) : c.burstCount, 0, 40); // 0 = hold (default); lo=1 turned every ini 0 into burst-of-1
-    c.burstDelayMs = clampInt(haveIni ? iniInt("Trigger", "BurstDelayMs", c.burstDelayMs) : c.burstDelayMs, 10, 1000);
+    c.fireMode = cfgInt(DK(kX_Trigger), DK(kX_Mode), c.fireMode) != 0 ? 1 : 0;
+    c.delayMs = clampInt(cfgInt(DK(kX_Trigger), DK(kX_DelayMs), c.delayMs), 0, 2000);
+    c.reactionMs = clampInt(cfgInt(DK(kX_Trigger), DK(kX_ReactionMs), c.reactionMs), 0, 1000);
+    c.jitterMs = clampInt(cfgInt(DK(kX_Trigger), DK(kX_JitterMs), c.jitterMs), 0, 500);
+    c.fireWhileVisible = cfgInt(DK(kX_Trigger), DK(kX_FireWhileVisible), c.fireWhileVisible ? 1 : 0) != 0;
+    c.burstCount = clampInt(cfgInt(DK(kX_Trigger), DK(kX_BurstCount), c.burstCount), 0, 40); // 0 = hold (default); lo=1 turned every ini 0 into burst-of-1
+    c.burstDelayMs = clampInt(cfgInt(DK(kX_Trigger), DK(kX_BurstDelayMs), c.burstDelayMs), 10, 1000);
 
-    c.triggerVK = haveIni ? iniInt("Input", "TriggerVK", c.triggerVK) : c.triggerVK;
+    c.triggerVK = cfgInt(DK(kX_Input), DK(kX_TriggerVK), c.triggerVK);
     if (c.triggerVK <= 0 || c.triggerVK > 254) c.triggerVK = 'V'; // GetAsyncKeyState takes 1..254
-    c.fireKey = haveIni ? (iniInt("Input", "FireKey", c.fireKey) == 2 ? 2 : 1) : c.fireKey;
-    c.hideInjected = haveIni ? (iniInt("Input", "HideInjected", c.hideInjected) != 0 ? 1 : 0) : c.hideInjected;
-    c.showRaw = haveIni ? (iniInt("Input", "ShowRaw", c.showRaw ? 1 : 0) != 0 ? 1 : 0) : c.showRaw;
-    c.microMove = haveIni ? iniInt("Input", "MicroMove", c.microMove ? 1 : 0) != 0 : c.microMove;
-    c.hidMouse = haveIni ? iniInt("Input", "HidMouse", c.hidMouse ? 1 : 0) != 0 : c.hidMouse;
+    c.fireKey = cfgInt(DK(kX_Input), DK(kX_FireKey), c.fireKey) == 2 ? 2 : 1;
+    c.hideInjected = cfgInt(DK(kX_Input), DK(kX_HideInjected), c.hideInjected) != 0 ? 1 : 0;
+    c.showRaw = cfgInt(DK(kX_Input), DK(kX_ShowRaw), c.showRaw ? 1 : 0) != 0 ? 1 : 0;
+    c.microMove = cfgInt(DK(kX_Input), DK(kX_MicroMove), c.microMove ? 1 : 0) != 0;
+    c.hidMouse = cfgInt(DK(kX_Input), DK(kX_HidMouse), c.hidMouse ? 1 : 0) != 0;
 
-    decodeIdent(c.windowClass, sizeof(c.windowClass) / sizeof(c.windowClass[0]),
-                s_winCls, sizeof(s_winCls));
-    std::string cls = haveIni ? iniStr("Target", "WindowClass", "") : std::string();
-    if (!cls.empty()) {
-        if (cls.size() > 63) cls = cls.substr(0, 63);
-        wchar_t tmp[64] = {};
-        int n = MultiByteToWideChar(CP_ACP, 0, cls.c_str(), (int)cls.size(), tmp, 63);
-        if (n > 0) { tmp[n] = 0; wcscpy(c.windowClass, tmp); }
+    wchar_t clsBuf[64] = {};
+    decodeIdent(clsBuf, 64, s_winCls, sizeof(s_winCls));
+    if (stealth) {
+        std::wstring rcls = regStr(L"WindowClass", L"");
+        if (!rcls.empty() && rcls.size() < 64) { wcsncpy_s(clsBuf, 64, rcls.c_str(), _TRUNCATE); }
+    } else if (haveIni) {
+        std::string cls = iniStr(DK(kX_Target), DK(kX_WindowClass), "");
+        if (!cls.empty()) {
+            if (cls.size() > 63) cls = cls.substr(0, 63);
+            wchar_t tmp[64] = {};
+            int n = MultiByteToWideChar(CP_ACP, 0, cls.c_str(), (int)cls.size(), tmp, 63);
+            if (n > 0) { tmp[n] = 0; wcsncpy_s(clsBuf, 64, tmp, _TRUNCATE); }
+        }
     }
-    c.windowClass[63] = 0;
+    // Encode into Config (XOR, same combined key as decodeIdent).
+    c.windowClassEncLen = 0;
+    for (size_t i = 0; clsBuf[i] && i < 63; ++i) {
+        unsigned short u = (unsigned short)clsBuf[i];
+        c.windowClassEnc[2 * i] = (unsigned char)(u & 0xFF) ^ (IDENT_KEY ^ g_identKey);
+        c.windowClassEnc[2 * i + 1] = (unsigned char)(u >> 8) ^ (IDENT_KEY ^ g_identKey);
+        c.windowClassEncLen += 2;
+    }
+    SecureZeroMemory(clsBuf, sizeof(clsBuf));
 
-    c.showOverlay = haveIni ? iniInt("Misc", "ShowOverlay", c.showOverlay ? 1 : 0) != 0 : c.showOverlay;
-    c.overlayX = clampInt(haveIni ? iniInt("Misc", "OverlayX", c.overlayX) : c.overlayX, -32767, 32767); // negative offsets allowed
-    c.overlayY = clampInt(haveIni ? iniInt("Misc", "OverlayY", c.overlayY) : c.overlayY, -32767, 32767); // negative offsets allowed
-    c.logToFile = haveIni ? iniInt("Misc", "LogToFile", c.logToFile ? 1 : 0) != 0 : c.logToFile;
-    c.showPanel = haveIni ? iniInt("Misc", "ShowPanel", c.showPanel ? 1 : 0) != 0 : c.showPanel;
-    c.panelVK = haveIni ? iniInt("Misc", "PanelVK", c.panelVK) : c.panelVK;
+    c.showOverlay = cfgInt(DK(kX_Misc), DK(kX_ShowOverlay), c.showOverlay ? 1 : 0) != 0;
+    c.overlayX = clampInt(cfgInt(DK(kX_Misc), DK(kX_OverlayX), c.overlayX), -32767, 32767); // negative offsets allowed
+    c.overlayY = clampInt(cfgInt(DK(kX_Misc), DK(kX_OverlayY), c.overlayY), -32767, 32767); // negative offsets allowed
+    c.logToFile = stealth ? false : cfgInt(DK(kX_Misc), DK(kX_LogToFile), c.logToFile ? 1 : 0) != 0;
+    c.showPanel = cfgInt(DK(kX_Misc), DK(kX_ShowPanel), c.showPanel ? 1 : 0) != 0;
+    c.panelVK = cfgInt(DK(kX_Misc), DK(kX_PanelVK), c.panelVK);
     // The two hotkeys must be distinct: one physical key can't both arm the
     // trigger and toggle the panel. Insert is the panel's home key; if the
     // trigger already owns Insert, fall back to Home instead of colliding.
@@ -414,8 +584,10 @@ static void loadConfig() {
 
     // A WindowClass change via hot-reload must rebind: drop the class-found
     // latch so the main loop's class re-poll picks up the new window.
-    const bool classChanged = (wcscmp(g_cfg.windowClass, c.windowClass) != 0);
+    const bool classChanged = (g_cfg.windowClassEncLen != c.windowClassEncLen ||
+                               memcmp(g_cfg.windowClassEnc, c.windowClassEnc, c.windowClassEncLen) != 0);
     g_cfg = c;
+    g_ini.clear(); // decoded ini keys/values leave memory; re-parsed on hot-reload
     if (classChanged) g_classBound = false;
     // Sync the config's live-effect side on EVERY load path (first launch and
     // ini hot-reload alike): a ShowOverlay/LogToFile edit in the ini must take
@@ -441,8 +613,19 @@ static void loadConfig() {
 // ---------------------------------------------------------------------------
 static HWND g_hwnd = nullptr;
 
+static std::wstring decodeWindowClass() {
+    std::wstring cls;
+    size_t n = g_cfg.windowClassEncLen / 2;
+    if (n > 63) n = 63;
+    for (size_t i = 0; i < n; ++i)
+        cls.push_back((wchar_t)((g_cfg.windowClassEnc[2 * i] ^ (IDENT_KEY ^ g_identKey)) |
+                                ((unsigned short)(g_cfg.windowClassEnc[2 * i + 1] ^ (IDENT_KEY ^ g_identKey)) << 8)));
+    return cls;
+}
 static bool findGameWindow() {
-    g_hwnd = FindWindowW(g_cfg.windowClass, nullptr);
+    std::wstring cls = decodeWindowClass();
+    g_hwnd = FindWindowW(cls.c_str(), nullptr);
+    SecureZeroMemory(&cls, sizeof(cls));
     g_classBound = (g_hwnd != nullptr);
     if (!g_hwnd) g_hwnd = GetForegroundWindow(); // provisional: whatever is focused
     logf("window=%p", (void*)g_hwnd);
@@ -841,7 +1024,7 @@ static bool hookSendBatch(INPUT* arr, UINT n) {
     // left the rest of the batch un-stripped.
     if (g_llHook) InterlockedExchangeAdd(&g_hookPending, (LONG)n);
     const UINT r = SendInput(n, arr, sizeof(INPUT));
-    if (g_llHook && r != n) Inter ExchangeAdd(&g_hookPending, -(LONG)(n - r));
+    if (g_llHook && r != n) InterlockedExchangeAdd(&g_hookPending, -(LONG)(n - r));
     return r == n;
 }
 
@@ -1255,14 +1438,14 @@ static int   g_panelX = 80, g_panelY = 80;   // last drag position (not persiste
 enum PKind { PK_TOGGLE, PK_SLIDER, PK_SEG, PK_KEY };
 struct PCtrl {
     PKind kind;
-    const wchar_t* label;
+    std::wstring label;
     int* ival;      // slider/seg/key target field
     bool* bval;     // toggle target field
     int lo, hi;     // slider range (hi may be clamped at drag time)
     int step;       // slider quantisation
     bool dynHi;     // slider max = sampleSize^2 (MinMatches)
-    const char* sec; // ini section for write-back
-    const char* key; // ini key for write-back
+    std::string sec; // ini section for write-back (decoded once at layout)
+    std::string key;  // ini key for write-back
     RECT rc;        // client-area hit rect, filled by layoutPanel()
 };
 static PCtrl g_pctrl[20];
@@ -1287,58 +1470,105 @@ static void layoutPanel() {
         int x = (col == 0) ? xL : xR;
         return RECT{ x, y0 + i * (rh + gap), x + cw, y0 + i * (rh + gap) + rh };
     };
-    auto addT = [&](const wchar_t* l, bool* v, const char* sec, const char* key, int col, int i) {
+    auto addT = [&](const unsigned char* lbl, bool* v, const unsigned char* secB, const unsigned char* keyB, int col, int i) {
+        // decodeLabel/decodeKey need byte counts; derive from blob identity.
+        auto lblBytes = [&](const unsigned char* b) -> size_t {
+            if (b == kL_0) return sizeof(kL_0); if (b == kL_1) return sizeof(kL_1);
+            if (b == kL_2) return sizeof(kL_2); if (b == kL_3) return sizeof(kL_3);
+            if (b == kL_4) return sizeof(kL_4); if (b == kL_5) return sizeof(kL_5);
+            if (b == kL_6) return sizeof(kL_6); if (b == kL_7) return sizeof(kL_7);
+            if (b == kL_8) return sizeof(kL_8); return 0;
+        };
+        auto secBytes = [&](const unsigned char* b) -> size_t {
+            if (b == kX_Detection) return sizeof(kX_Detection);
+            if (b == kX_Trigger) return sizeof(kX_Trigger);
+            if (b == kX_Input) return sizeof(kX_Input);
+            if (b == kX_Misc) return sizeof(kX_Misc);
+            return 0;
+        };
+        auto keyBytes = [&](const unsigned char* b) -> size_t {
+            if (b == kX_RequireCenter) return sizeof(kX_RequireCenter);
+            if (b == kX_FireWhileVisible) return sizeof(kX_FireWhileVisible);
+            if (b == kX_ShowOverlay) return sizeof(kX_ShowOverlay);
+            if (b == kX_LogToFile) return sizeof(kX_LogToFile);
+            if (b == kX_MicroMove) return sizeof(kX_MicroMove);
+            if (b == kX_HidMouse) return sizeof(kX_HidMouse);
+            return 0;
+        };
         g_pctrl[g_pn] = {};
-        g_pctrl[g_pn].kind = PK_TOGGLE; g_pctrl[g_pn].label = l;
-        g_pctrl[g_pn].bval = v; g_pctrl[g_pn].sec = sec; g_pctrl[g_pn].key = key;
+        g_pctrl[g_pn].kind = PK_TOGGLE; g_pctrl[g_pn].label = decodeLabel(lbl, lblBytes(lbl));
+        g_pctrl[g_pn].bval = v;
+        g_pctrl[g_pn].sec = decodeKey(secB, secBytes(secB));
+        g_pctrl[g_pn].key = decodeKey(keyB, keyBytes(keyB));
         g_pctrl[g_pn].rc = row(col, i); ++g_pn;
     };
-    auto addS = [&](const wchar_t* l, int* v, int lo, int hi, int st, bool dyn,
-                    const char* sec, const char* key, int col, int i) {
+    auto addS = [&](const unsigned char* lbl, int* v, int lo, int hi, int st, bool dyn,
+                    const unsigned char* secB, const unsigned char* keyB, int col, int i) {
+        auto lblBytes = [&](const unsigned char* b) -> size_t {
+            if (b == kL_9) return sizeof(kL_9); if (b == kL_10) return sizeof(kL_10);
+            if (b == kL_11) return sizeof(kL_11); if (b == kL_12) return sizeof(kL_12);
+            if (b == kL_13) return sizeof(kL_13); if (b == kL_14) return sizeof(kL_14);
+            if (b == kL_15) return sizeof(kL_15); if (b == kL_16) return sizeof(kL_16);
+            return 0;
+        };
+        auto keyBytes = [&](const unsigned char* b) -> size_t {
+            if (b == kX_Tolerance) return sizeof(kX_Tolerance);
+            if (b == kX_SampleSize) return sizeof(kX_SampleSize);
+            if (b == kX_MinMatches) return sizeof(kX_MinMatches);
+            if (b == kX_DelayMs) return sizeof(kX_DelayMs);
+            if (b == kX_JitterMs) return sizeof(kX_JitterMs);
+            if (b == kX_BurstCount) return sizeof(kX_BurstCount);
+            if (b == kX_BurstDelayMs) return sizeof(kX_BurstDelayMs);
+            if (b == kX_ReactionMs) return sizeof(kX_ReactionMs);
+            return 0;
+        };
         g_pctrl[g_pn] = {};
-        g_pctrl[g_pn].kind = PK_SLIDER; g_pctrl[g_pn].label = l;
+        
+        g_pctrl[g_pn].kind = PK_SLIDER;
+        g_pctrl[g_pn].label = decodeLabel(lbl, lblBytes(lbl));
         g_pctrl[g_pn].ival = v; g_pctrl[g_pn].lo = lo; g_pctrl[g_pn].hi = hi;
         g_pctrl[g_pn].step = st; g_pctrl[g_pn].dynHi = dyn;
-        g_pctrl[g_pn].sec = sec; g_pctrl[g_pn].key = key;
+        g_pctrl[g_pn].sec = decodeKey(secB, secB == kX_Detection ? sizeof(kX_Detection) : sizeof(kX_Trigger));
+        g_pctrl[g_pn].key = decodeKey(keyB, keyBytes(keyB));
         g_pctrl[g_pn].rc = row(col, i); ++g_pn;
     };
     // Left column: behaviour toggles + fire-button segment + hotkey capture
     {   // Toggle mode: fireMode 1/0 exposed as an int-backed toggle
         g_pctrl[g_pn] = {};
-        g_pctrl[g_pn].kind = PK_TOGGLE; g_pctrl[g_pn].label = L"Toggle mode";
+        g_pctrl[g_pn].kind = PK_TOGGLE; g_pctrl[g_pn].label = decodeLabel(kL_0, sizeof(kL_0));
         g_pctrl[g_pn].ival = &g_cfg.fireMode;
-        g_pctrl[g_pn].sec = "Trigger"; g_pctrl[g_pn].key = "Mode";
+        g_pctrl[g_pn].sec = decodeKey(kX_Trigger, sizeof(kX_Trigger)); g_pctrl[g_pn].key = decodeKey(kX_Mode, sizeof(kX_Mode));
         g_pctrl[g_pn].rc = row(0, 0); ++g_pn;
     }
-    addT(L"Require centre",     &g_cfg.requireCenter,   "Detection", "RequireCenter",   0, 1);
-    addT(L"Fire while visible", &g_cfg.fireWhileVisible, "Trigger", "FireWhileVisible", 0, 2);
-    addT(L"Show overlay",       &g_cfg.showOverlay,     "Misc",      "ShowOverlay",     0, 3);
-    addT(L"Log to file",        &g_cfg.logToFile,       "Misc",      "LogToFile",       0, 4);
+    addT(kL_1, &g_cfg.requireCenter, kX_Detection, kX_RequireCenter, 0, 1);
+    addT(kL_2, &g_cfg.fireWhileVisible, kX_Trigger, kX_FireWhileVisible, 0, 2);
+    addT(kL_3, &g_cfg.showOverlay, kX_Misc, kX_ShowOverlay, 0, 3);
+    addT(kL_4, &g_cfg.logToFile, kX_Misc, kX_LogToFile, 0, 4);
     {   // Fire button: 1 = LMB, 2 = RMB
         g_pctrl[g_pn] = {};
-        g_pctrl[g_pn].kind = PK_SEG; g_pctrl[g_pn].label = L"Fire button";
+        g_pctrl[g_pn].kind = PK_SEG; g_pctrl[g_pn].label = decodeLabel(kL_5, sizeof(kL_5));
         g_pctrl[g_pn].ival = &g_cfg.fireKey;
-        g_pctrl[g_pn].sec = "Input"; g_pctrl[g_pn].key = "FireKey";
+        g_pctrl[g_pn].sec = decodeKey(kX_Input, sizeof(kX_Input)); g_pctrl[g_pn].key = decodeKey(kX_FireKey, sizeof(kX_FireKey));
         g_pctrl[g_pn].rc = row(0, 5); ++g_pn;
     }
     {   // Trigger hotkey: click, then press any key
         g_pctrl[g_pn] = {};
-        g_pctrl[g_pn].kind = PK_KEY; g_pctrl[g_pn].label = L"Trigger hotkey";
+        g_pctrl[g_pn].kind = PK_KEY; g_pctrl[g_pn].label = decodeLabel(kL_6, sizeof(kL_6));
         g_pctrl[g_pn].ival = &g_cfg.triggerVK;
-        g_pctrl[g_pn].sec = "Input"; g_pctrl[g_pn].key = "TriggerVK";
+        g_pctrl[g_pn].sec = decodeKey(kX_Input, sizeof(kX_Input)); g_pctrl[g_pn].key = decodeKey(kX_TriggerVK, sizeof(kX_TriggerVK));
         g_pctrl[g_pn].rc = row(0, 6); ++g_pn;
     }
-    addT(L"Micro-move", &g_cfg.microMove, "Input", "MicroMove", 0, 7);
-    addT(L"HID mouse (driver)", &g_cfg.hidMouse, "Input", "HidMouse", 0, 8);
+    addT(kL_7, &g_cfg.microMove, kX_Input, kX_MicroMove, 0, 7);
+    addT(kL_8, &g_cfg.hidMouse, kX_Input, kX_HidMouse, 0, 8);
     // Right column: detection + trigger sliders
-    addS(L"Tolerance",   &g_cfg.tolerance,    0, 765,  1, false, "Detection", "Tolerance",    1, 0);
-    addS(L"Sample size", &g_cfg.sampleSize,  1, 63,   2, false, "Detection", "SampleSize",   1, 1); // odd steps
-    addS(L"Min matches", &g_cfg.minMatches,  1, 81,   1, true,  "Detection", "MinMatches",   1, 2); // hi = box^2
-    addS(L"Delay",       &g_cfg.delayMs,     0, 2000, 5, false, "Trigger",   "DelayMs",      1, 3);
-    addS(L"Jitter",      &g_cfg.jitterMs,    0, 500,  5, false, "Trigger",   "JitterMs",     1, 4);
-    addS(L"Burst count", &g_cfg.burstCount,  0, 40,   1, false, "Trigger",   "BurstCount",   1, 5);
-    addS(L"Burst delay", &g_cfg.burstDelayMs, 10, 1000, 5, false, "Trigger", "BurstDelayMs", 1, 6);
-    addS(L"Reaction",    &g_cfg.reactionMs,  0, 600,  5, false, "Trigger",   "ReactionMs",   1, 7);
+    addS(kL_9, &g_cfg.tolerance, 0, 765, 1, false, kX_Detection, kX_Tolerance, 1, 0);
+    addS(kL_10, &g_cfg.sampleSize, 1, 63, 2, false, kX_Detection, kX_SampleSize, 1, 1); // odd steps
+    addS(kL_11, &g_cfg.minMatches, 1, 81, 1, true, kX_Detection, kX_MinMatches, 1, 2); // hi = box^2
+    addS(kL_12, &g_cfg.delayMs, 0, 2000, 5, false, kX_Trigger, kX_DelayMs, 1, 3);
+    addS(kL_13, &g_cfg.jitterMs, 0, 500, 5, false, kX_Trigger, kX_JitterMs, 1, 4);
+    addS(kL_14, &g_cfg.burstCount, 0, 40, 1, false, kX_Trigger, kX_BurstCount, 1, 5);
+    addS(kL_15, &g_cfg.burstDelayMs, 10, 1000, 5, false, kX_Trigger, kX_BurstDelayMs, 1, 6);
+    addS(kL_16, &g_cfg.reactionMs, 0, 600, 5, false, kX_Trigger, kX_ReactionMs, 1, 7);
 }
 
 static bool readIniFile(std::string& data) {
@@ -1424,6 +1654,7 @@ static bool writeIniFile(const std::string& data) {
 // Write one key back into the ini file (see applyIniWrite). Returns false if
 // the file could not be written at all (then the panel is session-only).
 static bool writeIniValue(const char* sec, const char* key, int val) {
+    if (g_stealthActive) { regSet(key, val); return true; }
     std::string data;
     readIniFile(data);
     applyIniWrite(data, sec, key, val);
@@ -1449,6 +1680,7 @@ static void pendIniWrite(const char* sec, const char* key, int val) {
 static void flushIniPending() {
     if (g_panel) KillTimer(g_panel, 1); // disarm the safety net either way
     if (g_iniPend.empty()) return;
+    if (g_stealthActive) { for (const auto& p : g_iniPend) regSet(p.key.c_str(), p.val); g_iniPend.clear(); g_panelIniWritable = true; return; }
     std::string data;
     readIniFile(data);
     for (const auto& p : g_iniPend) applyIniWrite(data, p.sec.c_str(), p.key.c_str(), p.val);
@@ -1627,7 +1859,7 @@ static void paintPanel(HWND h) {
         RECT lr = { c.rc.left + 14, c.rc.top, c.rc.right - 70, c.rc.bottom };
         switch (c.kind) {
         case PK_TOGGLE: {
-            text(mem, lr, c.label, g_fUi, CText, 0);
+            text(mem, lr, c.label.c_str(), g_fUi, CText, 0);
             bool on = c.bval ? *c.bval : (c.ival ? (*c.ival != 0) : false); // neither pointer: off
             drawToggle(mem, c.rc, on);
             break;
@@ -1637,15 +1869,15 @@ static void paintPanel(HWND h) {
             if (c.dynHi) g_pctrl[i].hi = hi; // keep hit-testing in sync
             const int iv = c.ival ? *c.ival : 0; // neither-pointer slider: paints at 0
             wchar_t ro[32];
-            if (c.key && !strcmp(c.key, "SampleSize")) swprintf(ro, 32, L"%d\u00D7%d", iv, iv);
-            else if (c.key && !strcmp(c.key, "MinMatches")) swprintf(ro, 32, L"%d / %d", iv, hi);
-            else if (c.key && (!strcmp(c.key, "DelayMs") || !strcmp(c.key, "JitterMs") || !strcmp(c.key, "BurstDelayMs") || !strcmp(c.key, "ReactionMs"))) swprintf(ro, 32, L"%d ms", iv);
+            if (!c.key.empty() && c.key == decodeKey(kX_SampleSize, sizeof(kX_SampleSize))) swprintf(ro, 32, L"%d\u00D7%d", iv, iv);
+            else if (!c.key.empty() && c.key == decodeKey(kX_MinMatches, sizeof(kX_MinMatches))) swprintf(ro, 32, L"%d / %d", iv, hi);
+            else if (!c.key.empty() && (c.key == decodeKey(kX_DelayMs, sizeof(kX_DelayMs)) || c.key == decodeKey(kX_JitterMs, sizeof(kX_JitterMs)) || c.key == decodeKey(kX_BurstDelayMs, sizeof(kX_BurstDelayMs)) || c.key == decodeKey(kX_ReactionMs, sizeof(kX_ReactionMs)))) swprintf(ro, 32, L"%d ms", iv);
             else swprintf(ro, 32, L"%d", iv);
             drawSlider(mem, c.rc, iv, c.lo, hi, ro);
             break;
         }
         case PK_SEG: {
-            text(mem, lr, c.label, g_fUi, CText, 0);
+            text(mem, lr, c.label.c_str(), g_fUi, CText, 0);
             // 14px margins + a 4px gap: subtracting the gap from the budget
             // keeps the pair symmetric, so the row midpoint — the hit-test
             // split — falls exactly between the two pills.
@@ -1660,7 +1892,7 @@ static void paintPanel(HWND h) {
             break;
         }
         case PK_KEY: {
-            text(mem, lr, c.label, g_fUi, CText, 0);
+            text(mem, lr, c.label.c_str(), g_fUi, CText, 0);
             RECT kb = { c.rc.right - 130, c.rc.top + 3, c.rc.right - 12, c.rc.bottom - 3 };
             fillR(mem, kb, g_panelCapture ? RGB(45, 45, 55) : CCardHi);
             text(mem, kb, g_panelCapture ? L"press a key\u2026" : vkName(c.ival ? *c.ival : 0).c_str(), g_fMono, // null ival: key 0
@@ -1715,6 +1947,7 @@ static void panelSetOverlay(bool on) {
 }
 
 static void panelSetLog(bool on) {
+    if (g_stealthActive) { if (g_log) { fclose(g_log); g_log = nullptr; } return; }
     if (on && !g_log) {
         std::wstring logPath = g_iniPath;
         size_t dot = logPath.find_last_of(L'.');
@@ -1755,18 +1988,18 @@ static void panelApply(int idx) {
     // value wins — and the batch lands in ONE file pass on mouse-up, on the
     // 250 ms idle timer, or at teardown, instead of a full read-modify-write
     // per mouse-move event)
-    if (g_panelIniWritable && c.sec && c.key) {
-        pendIniWrite(c.sec, c.key, val);
+    if (g_panelIniWritable && !c.sec.empty() && !c.key.empty()) {
+        pendIniWrite(c.sec.c_str(), c.key.c_str(), val);
         // A smaller sample box clamps MinMatches down; persist that too, or
         // the next ini reload resurrects the stale unclamped value and the
         // trigger flip-flops between panel and file states.
-        if (mmClamped && c.key && !strcmp(c.key, "SampleSize"))
-            pendIniWrite("Detection", "MinMatches", g_cfg.minMatches);
+        if (mmClamped && !c.key.empty() && c.key == decodeKey(kX_SampleSize, sizeof(kX_SampleSize)))
+            pendIniWrite(DK(kX_Detection), DK(kX_MinMatches), g_cfg.minMatches);
     }
     // live effects
     if (c.kind == PK_TOGGLE) {
-        if (c.key && !strcmp(c.key, "ShowOverlay")) panelSetOverlay(g_cfg.showOverlay);
-        if (c.key && !strcmp(c.key, "LogToFile")) panelSetLog(g_cfg.logToFile);
+        if (!c.key.empty() && c.key == decodeKey(kX_ShowOverlay, sizeof(kX_ShowOverlay))) panelSetOverlay(g_cfg.showOverlay);
+        if (!c.key.empty() && c.key == decodeKey(kX_LogToFile, sizeof(kX_LogToFile))) panelSetLog(g_cfg.logToFile);
     }
     InvalidateRect(g_panel, nullptr, FALSE);
 }
@@ -1885,9 +2118,9 @@ static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             g_cfg.targetR = GetRValue(presets[next]);
             g_cfg.targetG = GetGValue(presets[next]);
             g_cfg.targetB = GetBValue(presets[next]);
-            writeIniValue("Detection", "TargetR", g_cfg.targetR);
-            writeIniValue("Detection", "TargetG", g_cfg.targetG);
-            writeIniValue("Detection", "TargetB", g_cfg.targetB);
+            writeIniValue(DK(kX_Detection), DK(kX_TargetR), g_cfg.targetR);
+            writeIniValue(DK(kX_Detection), DK(kX_TargetG), g_cfg.targetG);
+            writeIniValue(DK(kX_Detection), DK(kX_TargetB), g_cfg.targetB);
             InvalidateRect(h, nullptr, FALSE);
             return 0;
         }
@@ -1902,8 +2135,8 @@ static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (x < rc.left + 4) x = rc.left + 4;
             if (x > rc.right - 8) x = rc.right - 8;
             *fld = (x - (rc.left + 4)) * 255 / trackW;
-            static const char* ck[3] = { "TargetR", "TargetG", "TargetB" };
-            writeIniValue("Detection", ck[fh], *fld);
+            static const unsigned char* ckB[3] = { kX_TargetR, kX_TargetG, kX_TargetB };
+            writeIniValue(DK(kX_Detection), decodeKey(ckB[fh], 7).c_str(), *fld);
             InvalidateRect(h, nullptr, FALSE);
             return 0;
         }
@@ -1932,8 +2165,8 @@ static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 if (x < rc.left + 4) x = rc.left + 4;
                 if (x > rc.right - 8) x = rc.right - 8;
                 *fld = (x - (rc.left + 4)) * 255 / trackW;
-                static const char* ck[3] = { "TargetR", "TargetG", "TargetB" };
-                pendIniWrite("Detection", ck[fh], *fld);
+                static const unsigned char* ckB[3] = { kX_TargetR, kX_TargetG, kX_TargetB };
+                pendIniWrite(DK(kX_Detection), decodeKey(ckB[fh], 7).c_str(), *fld);
                 InvalidateRect(h, nullptr, FALSE);
             }
         }
@@ -1957,7 +2190,7 @@ static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                     if (g_pctrl[i].kind == PK_KEY && g_pctrl[i].ival) {
                         const int oldVal = *g_pctrl[i].ival; // this control's previous key
                         *g_pctrl[i].ival = (int)w;
-                        if (g_panelIniWritable) writeIniValue(g_pctrl[i].sec, g_pctrl[i].key, (int)w);
+                        if (g_panelIniWritable) writeIniValue(g_pctrl[i].sec.c_str(), g_pctrl[i].key.c_str(), (int)w);
                         // Keep the two hotkeys distinct: on collision the
                         // OTHER key yields to this control's previous key
                         // (using the trigger's key as fallback when capturing
@@ -1965,7 +2198,7 @@ static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                         if (g_cfg.triggerVK == g_cfg.panelVK) {
                             if (g_pctrl[i].ival == &g_cfg.panelVK) g_cfg.triggerVK = oldVal;
                             else g_cfg.panelVK = oldVal;
-                            if (g_panelIniWritable) writeIniValue("Misc", "PanelVK", g_cfg.panelVK);
+                            if (g_panelIniWritable) writeIniValue(DK(kX_Misc), DK(kX_PanelVK), g_cfg.panelVK);
                         }
                         break;
                     }
@@ -2100,10 +2333,43 @@ static void writePidFile() {
     WriteFile(h, buf, n, &written, nullptr);
     CloseHandle(h);
 }
+// Registry single-instance (stealth): HKCU\Software\Razer\Synapse3\Pid.
+// Preferred over the .pid file once the registry value exists.
+static DWORD regPidRead() {
+    HKEY hk = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Razer\\Synapse3", 0, KEY_READ, &hk) != ERROR_SUCCESS) return 0;
+    DWORD v = 0, sz = sizeof(v);
+    if (RegGetValueW(hk, nullptr, L"Pid", RRF_RT_REG_DWORD, nullptr, &v, &sz) != ERROR_SUCCESS) v = 0;
+    RegCloseKey(hk);
+    return v;
+}
+static void regPidWrite(DWORD pid) {
+    HKEY hk = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Razer\\Synapse3", 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
+        RegSetValueExW(hk, L"Pid", 0, REG_DWORD, (const BYTE*)&pid, sizeof(pid));
+        RegCloseKey(hk);
+    }
+}
 static bool anotherInstanceRunning() {
     wchar_t exePath[MAX_PATH + 1] = {};
     if (!GetModuleFileNameW(nullptr, exePath, MAX_PATH + 1)) return false;
     exePath[MAX_PATH] = 0; // a full buffer may lack a terminator
+    const DWORD regOther = regPidRead();
+    if (regOther) {
+        HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, regOther);
+        if (h) {
+            wchar_t img[MAX_PATH + 1] = {};
+            DWORD len = MAX_PATH + 1;
+            bool same = QueryFullProcessImageNameW(h, 0, img, &len);
+            img[MAX_PATH] = 0;
+            if (len >= MAX_PATH + 1) same = false;
+            same = same && sameExeName(img, exePath);
+            CloseHandle(h);
+            if (same) return true;
+        }
+        regPidWrite(GetCurrentProcessId()); // claim; stale/reused overwritten
+        return false;
+    }
     if (!pidPathFromExe(exePath, g_pidFile)) return false;
     const DWORD other = readPidFile();
     if (other && other != GetCurrentProcessId()) {
@@ -2121,10 +2387,118 @@ static bool anotherInstanceRunning() {
         }
     }
     writePidFile(); // claim the slot; a stale PID (dead or reused) is overwritten
+    regPidWrite(GetCurrentProcessId()); // seed registry mode for next runs
     return false;
 }
 static void releaseInstanceLock() {
     if (g_pidFile[0]) DeleteFileW(g_pidFile);
+    HKEY hk = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Razer\\Synapse3", 0, KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
+        DWORD me = GetCurrentProcessId(), v = 0, sz = sizeof(v);
+        if (RegGetValueW(hk, nullptr, L"Pid", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS && v == me)
+            RegDeleteValueW(hk, L"Pid");
+        RegCloseKey(hk);
+    }
+}
+
+// ---- install / service / tray -------------------------------------------
+// /install copies the exe to C:\Program Files\Razer\Razer Synapse, writes
+// Razer registry keys + Run entry, and registers an auto-start service.
+// /uninstall reverses it. /service runs the idle service loop.
+static bool argHas(const wchar_t* a) {
+    LPWSTR* argv = nullptr; int n = 0;
+    argv = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (!argv) return false;
+    bool found = false;
+    for (int i = 1; i < n; ++i) if (_wcsicmp(argv[i], a) == 0) found = true;
+    LocalFree(argv);
+    return found;
+}
+static void regSetStr(HKEY root, const wchar_t* sub, const wchar_t* name, const wchar_t* val) {
+    HKEY hk = nullptr;
+    if (RegCreateKeyExW(root, sub, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
+        RegSetValueExW(hk, name, 0, REG_SZ, (const BYTE*)val, (DWORD)((wcslen(val) + 1) * sizeof(wchar_t)));
+        RegCloseKey(hk);
+    }
+}
+static void installSelf() {
+    wchar_t exePath[MAX_PATH + 1] = {};
+    GetModuleFileNameW(nullptr, exePath, MAX_PATH + 1);
+    const std::wstring dir = L"C:\\Program Files\\Razer\\Razer Synapse";
+    CreateDirectoryW(L"C:\\Program Files\\Razer", nullptr);
+    CreateDirectoryW(dir.c_str(), nullptr);
+    const std::wstring dst = dir + L"\\Razer Synapse.exe";
+    CopyFileW(exePath, dst.c_str(), FALSE);
+    regSetStr(HKEY_LOCAL_MACHINE, L"Software\\Razer\\Synapse3", L"DisplayName", L"Razer Synapse");
+    regSetStr(HKEY_LOCAL_MACHINE, L"Software\\Razer\\Synapse3", L"Version", L"3.11.8.2");
+    regSetStr(HKEY_LOCAL_MACHINE, L"Software\\Razer\\Synapse3", L"Publisher", L"Razer Inc.");
+    regSetStr(HKEY_LOCAL_MACHINE, L"Software\\Razer\\Synapse3", L"InstallDir", dir.c_str());
+    const std::wstring un = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Razer Synapse";
+    regSetStr(HKEY_LOCAL_MACHINE, un.c_str(), L"DisplayName", L"Razer Synapse");
+    regSetStr(HKEY_LOCAL_MACHINE, un.c_str(), L"DisplayVersion", L"3.11.8.2");
+    regSetStr(HKEY_LOCAL_MACHINE, un.c_str(), L"Publisher", L"Razer Inc.");
+    regSetStr(HKEY_LOCAL_MACHINE, un.c_str(), L"InstallLocation", dir.c_str());
+    regSetStr(HKEY_LOCAL_MACHINE, un.c_str(), L"UninstallString", (L"\"" + dst + L"\" /uninstall\"" ).c_str());
+    regSetStr(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", L"Razer Synapse", dst.c_str());
+    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CREATE_SERVICE);
+    if (scm) {
+        SC_HANDLE svc = CreateServiceW(scm, L"Razer Synapse", L"Razer Synapse",
+                                       SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
+                                       SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
+                                       (L"\"" + dst + L"\" /service\"").c_str(),
+                                       nullptr, nullptr, nullptr, nullptr, nullptr);
+        if (svc) CloseServiceHandle(svc);
+        CloseServiceHandle(scm);
+    }
+}
+static void uninstallSelf() {
+    HKEY hk = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
+        RegDeleteValueW(hk, L"Razer Synapse"); RegCloseKey(hk);
+    }
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Razer Synapse");
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE, L"Software\\Razer\\Synapse3");
+    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ALL_ACCESS);
+    if (scm) {
+        SC_HANDLE svc = OpenServiceW(scm, L"Razer Synapse", SERVICE_ALL_ACCESS);
+        if (svc) { SERVICE_STATUS ss; ControlService(svc, SERVICE_CONTROL_STOP, &ss); DeleteService(svc); CloseServiceHandle(svc); }
+        CloseServiceHandle(scm);
+    }
+    wchar_t exePath[MAX_PATH + 1] = {};
+    GetModuleFileNameW(nullptr, exePath, MAX_PATH + 1);
+    DeleteFileW(exePath);
+}
+static void serviceLoop() { for (;;) Sleep(60000); } // idle service: no window, no file
+
+static HWND g_tray = nullptr;
+static LRESULT CALLBACK trayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_USER + 1) return 0; // tray icon click: ignore (panel is hotkey-driven)
+    return DefWindowProcW(h, m, w, l);
+}
+static void trayInit() {
+    wchar_t cls[32] = {};
+    decodeIdent(cls, 32, s_trayCls, sizeof(s_trayCls));
+    WNDCLASSW wc = {};
+    wc.lpfnWndProc = trayProc; wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = cls;
+    if (!RegisterClassW(&wc)) { SecureZeroMemory(cls, sizeof(cls)); return; }
+    g_tray = CreateWindowExW(WS_EX_TOOLWINDOW, cls, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, wc.hInstance, nullptr);
+    SecureZeroMemory(cls, sizeof(cls));
+    if (!g_tray) return;
+    NOTIFYICONDATAW nid = {};
+    nid.cbSize = sizeof(nid); nid.hWnd = g_tray; nid.uID = 1;
+    nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    nid.uCallbackMessage = WM_USER + 1;
+    nid.hIcon = LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
+    wcscpy_s(nid.szTip, L"Razer Synapse");
+    Shell_NotifyIconW(NIM_ADD, &nid);
+}
+static void trayRemove() {
+    if (!g_tray) return;
+    NOTIFYICONDATAW nid = {};
+    nid.cbSize = sizeof(nid); nid.hWnd = g_tray; nid.uID = 1;
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+    HWND w = g_tray; g_tray = nullptr; DestroyWindow(w);
 }
 
 // ---------------------------------------------------------------------------
@@ -2135,6 +2509,9 @@ int main(int, char**) {
 }
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
+    if (argHas(L"/install")) { installSelf(); return 0; }
+    if (argHas(L"/uninstall")) { uninstallSelf(); return 0; }
+    if (argHas(L"/service")) { serviceLoop(); return 0; }
     // DPI awareness: sample physical pixels so the crosshair box is exact on
     // scaled monitors. Resolved at runtime — works on any SDK version.
     {
@@ -2322,6 +2699,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     // first "config loaded" line lands on disk and ShowOverlay/OverlayX/
     // OverlayY/LogToFile/ShowPanel edits in the ini apply on hot-reload too.
     loadConfig();
+    trayInit();
 
     // Wait for the game instead of dying: launch the exe whenever, it attaches
     // the moment VALORANT appears. (Replaces the old MessageBoxW exit path —
@@ -2382,7 +2760,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         // truncated or half-written file, which would load a torn config.
         DWORD nowMs = (DWORD)GetTickCount64(); // GetTickCount64 only: one import
         const bool panelVisible = g_panel && IsWindowVisible(g_panel);
-        if (nowMs - lastCfgCheck >= 450 + ((nowMs >> 2) % 101) && !panelVisible) {
+        if (nowMs - lastCfgCheck >= 450 + ((nowMs >> 2) % 101) && !panelVisible && !g_cfg.stealth) {
             lastCfgCheck = nowMs;
             WIN32_FIND_DATAW fd;
             HANDLE hFind = FindFirstFileW(g_iniPath.c_str(), &fd);
@@ -2427,7 +2805,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         // ini hot-reload above is panel-gated; this is not).
         if (!g_classBound && nowMs - lastWndCheck >= 450 + ((nowMs >> 2) % 101)) {
             lastWndCheck = nowMs;
-            const HWND cand = FindWindowW(g_cfg.windowClass, nullptr);
+            std::wstring cls = decodeWindowClass();
+            const HWND cand = FindWindowW(cls.c_str(), nullptr);
+            SecureZeroMemory(&cls, sizeof(cls));
             if (cand) {
                 g_hwnd = cand;
                 g_classBound = true;
@@ -2673,6 +3053,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     }
 
 done:
+    trayRemove();
     if (firing) fireButton(false, rngState);
     if (g_ovl) DestroyWindow(g_ovl);
     if (g_panel) DestroyWindow(g_panel);
