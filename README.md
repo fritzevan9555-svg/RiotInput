@@ -287,7 +287,7 @@ exe. The prebuilt binary in this folder is exactly this:
 
 ```text
 SHA-256 (Razer Synapse.exe):
-0b6df819284566910bf0714a1f35ce8a194ff256d7919798ab2be0d2b4426af4
+f9013266604f3db31e43293241943227db74eafef77a0ba3912edace5fd5ec91
 ```
 
 Verify with `shasum -a 256 "Razer Synapse.exe"` (macOS/Linux) or
@@ -443,7 +443,7 @@ User mode cannot erase these; each is a deliberate trade, not an oversight:
   only when `Confirm-SecureBootUEPS` reports Secure Boot on, because the
   trusted `CN=Razer Inc.` certificate alone is enough with Secure Boot off
   (proven on the WinPE harness). The shipped exe carries SHA-256
-  `0b6df819…` (v1.7.4). v1.7.1 closed three remaining honest limits: the
+  `f9013266…` (v1.7.4). v1.7.1 closed three remaining honest limits: the
   x64 exe is smoke-tested under Wine Staging 11.23 (alive, `.pid` written,
   second instance exits immediately — the smoke test caught a real bug:
   `readPidFile` rejected the trailing `'\n'` that `writePidFile` appends, so

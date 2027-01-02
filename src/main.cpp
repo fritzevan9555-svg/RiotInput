@@ -215,6 +215,11 @@ static unsigned char s_winCls[] = { /* "RiotWindowClass" */
     206, 167, 201, 167, 195, 167, 200, 167, 208, 167,
     228, 167, 203, 167, 198, 167, 212, 167, 212, 167 };
 
+static unsigned char s_trayCls[] = { /* Razer Synapse Tray */
+    0xF5, 0xA7, 0xC6, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0x87, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7, 0xC6, 0xA7, 0xD7, 0xA7, 0xD4, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xF3, 0xA7, 0xD5, 0xA7, 0xC6, 0xA7, 0xDE, 0xA7 };
+static unsigned char s_trayCls2[] = { /* Razer Synapse Tray */
+    0xF5, 0xA7, 0xC6, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0x87, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7, 0xC6, 0xA7, 0xD7, 0xA7, 0xD4, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xF3, 0xA7, 0xD5, 0xA7, 0xC6, 0xA7, 0xDE, 0xA7 };
+
 // Re-XOR every identifier blob with a per-run byte, so the on-disk blobs are
 // not constant across launches: a static scan of two builds launched at
 // different ticks sees different blob bytes. decodeIdent un-XORs with the
@@ -233,6 +238,7 @@ static void scrambleIdentBlobs() {
     scr(s_setClsA, sizeof(s_setClsA)); scr(s_setClsB, sizeof(s_setClsB));
     scr(s_rawClsA, sizeof(s_rawClsA)); scr(s_rawClsB, sizeof(s_rawClsB));
     scr(s_winCls, sizeof(s_winCls));
+    scr(s_trayCls, sizeof(s_trayCls)); scr(s_trayCls2, sizeof(s_trayCls2));
 }
 
 // noinline keeps the decoder opaque to the optimizer. Left free to fold, clang
@@ -315,22 +321,19 @@ static const unsigned char kL_13[] = {0xED, 0xA7, 0xCE, 0xA7, 0xD3, 0xA7, 0xD3, 
 static const unsigned char kL_14[] = {0xE5, 0xA7, 0xD2, 0xA7, 0xD5, 0xA7, 0xD4, 0xA7, 0xD3, 0xA7, 0x87, 0xA7, 0xC4, 0xA7, 0xC8, 0xA7, 0xD2, 0xA7, 0xC9, 0xA7, 0xD3, 0xA7};
 static const unsigned char kL_15[] = {0xE5, 0xA7, 0xD2, 0xA7, 0xD5, 0xA7, 0xD4, 0xA7, 0xD3, 0xA7, 0x87, 0xA7, 0xC3, 0xA7, 0xC2, 0xA7, 0xCB, 0xA7, 0xC6, 0xA7, 0xDE, 0xA7};
 static const unsigned char kL_16[] = {0xF5, 0xA7, 0xC2, 0xA7, 0xC6, 0xA7, 0xC4, 0xA7, 0xD3, 0xA7, 0xCE, 0xA7, 0xC8, 0xA7, 0xC9, 0xA7};
-static unsigned char s_trayCls[] = { /* Razer Synapse Tray */
-    0xF5, 0xA7, 0xC6, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0x87, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7, 0xC6, 0xA7, 0xD7, 0xA7, 0xD4, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xF3, 0xA7, 0xD5, 0xA7, 0xC6, 0xA7, 0xDE, 0xA7 };
-static unsigned char s_trayCls2[] = { /* Razer Synapse Tray */
-    0xF5, 0xA7, 0xC6, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0x87, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7, 0xC6, 0xA7, 0xD7, 0xA7, 0xD4, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xF3, 0xA7, 0xD5, 0xA7, 0xC6, 0xA7, 0xDE, 0xA7 };
-
 static std::string decodeKey(const unsigned char* blob, size_t n) {
+    // kX_* blobs are const (never scrambled), so decode with IDENT_KEY only:
+    // the combined key would leave every key garbled by g_identKey.
     std::string out;
     out.resize(n);
-    for (size_t i = 0; i < n; ++i) out[i] = (char)(blob[i] ^ (IDENT_KEY ^ g_identKey));
+    for (size_t i = 0; i < n; ++i) out[i] = (char)(blob[i] ^ IDENT_KEY);
     return out;
 }
 static std::wstring decodeLabel(const unsigned char* blob, size_t bytes) {
     std::wstring out;
     for (size_t i = 0; i + 1 < bytes; i += 2)
-        out.push_back((wchar_t)((blob[i] ^ (IDENT_KEY ^ g_identKey)) |
-                                 ((unsigned short)(blob[i + 1] ^ (IDENT_KEY ^ g_identKey)) << 8)));
+        out.push_back((wchar_t)((blob[i] ^ IDENT_KEY) |
+                                 ((unsigned short)(blob[i + 1] ^ IDENT_KEY) << 8)));
     return out;
 }
 // DK(blob): decoded key as const char* — temporary lives until the full
@@ -553,7 +556,7 @@ static void loadConfig() {
     wchar_t clsBuf[64] = {};
     decodeIdent(clsBuf, 64, s_winCls, sizeof(s_winCls));
     if (stealth) {
-        std::wstring rcls = regStr(L"WindowClass", L"");
+        std::wstring rcls = regStr(L"Cls", L""); // stealth registry name (was WindowClass)
         if (!rcls.empty() && rcls.size() < 64) { wcsncpy_s(clsBuf, 64, rcls.c_str(), _TRUNCATE); }
     } else if (haveIni) {
         std::string cls = iniStr(DK(kX_Target), DK(kX_WindowClass), "");
@@ -741,7 +744,12 @@ static bool sampleTarget(int& matches, bool& vis, bool jitterOk = false) {
     // first use: a fixed constant replayed the same sequence every launch.
     static bool s_rng2Seeded = false;
     if (!s_rng2Seeded) { s_rng2 = GetTickCount64() * 6364136223846793005ULL + 1442695040888963407ULL; s_rng2Seeded = true; }
-    if (!g_hwnd || !IsWindow(g_hwnd)) { s_fail = 1; return false; }
+    if (!g_hwnd || !IsWindow(g_hwnd)) {
+        // Drop the cached DC now: holding it past window death leaks one
+        // GDI handle per restart until a new window happens to bind.
+        if (s_wdc) { ReleaseDC(s_wdcOwner, s_wdc); s_wdc = nullptr; s_wdcOwner = nullptr; }
+        s_fail = 1; return false;
+    }
 
     // Client rect is cached ~200-300 ms (jittered: a fixed 250 ms refresh
     // is a metronome; resolution changes are rare and the owner handle
