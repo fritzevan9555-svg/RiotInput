@@ -2388,6 +2388,8 @@ static bool anotherInstanceRunning() {
             CloseHandle(h);
             if (same) return true;
         }
+        pidPathFromExe(exePath, g_pidFile);
+        writePidFile(); // registry mode must still claim the .pid file
         regPidWrite(GetCurrentProcessId()); // claim; stale/reused overwritten
         return false;
     }
