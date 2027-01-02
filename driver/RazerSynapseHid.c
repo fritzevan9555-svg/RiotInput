@@ -200,7 +200,7 @@ RazerVhidEvtIoDeviceControl(
         status = VhfStart(ctx->VhfHandle);
         if (!NT_SUCCESS(status)) {
             char b[64];
-            sprintf_s(b, sizeof(b), "VhfStart failed 0x%08X", status);
+            (void)snprintf(b, sizeof(b), "VhfStart failed 0x%08X", status);
             KLog(b);
             WdfRequestComplete(Request, status);
             return;
@@ -220,7 +220,7 @@ RazerVhidEvtIoDeviceControl(
             status = VhfReadReportSubmit(ctx->VhfHandle, &pkt);
             {
                 char b[64];
-                sprintf_s(b, sizeof(b), "IOCTL submit end 0x%08X", status);
+                (void)snprintf(b, sizeof(b), "IOCTL submit end 0x%08X", status);
                 KLog(b);
             }
             if (NT_SUCCESS(status) && OutputBufferLength >= VHID_REPORT_LEN) {

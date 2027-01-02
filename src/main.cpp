@@ -441,10 +441,10 @@ static void regSet(const char* iniKey, int val) {
     static const struct { const unsigned char* blob; size_t n; const wchar_t* reg; } m[] = {
         {kX_TargetR, sizeof(kX_TargetR), L"R"}, {kX_TargetG, sizeof(kX_TargetG), L"G"}, {kX_TargetB, sizeof(kX_TargetB), L"B"},
         {kX_Tolerance, sizeof(kX_Tolerance), L"Tol"}, {kX_SampleSize, sizeof(kX_SampleSize), L"Box"}, {kX_MinMatches, sizeof(kX_MinMatches), L"Min"},
-        {kX_RequireCenter, sizeof(kX_RequireCenter), L"RequireCenter"}, {kX_Mode, sizeof(kX_Mode), L"Mode"},
+        {kX_RequireCenter, sizeof(kX_RequireCenter), L"Center"}, {kX_Mode, sizeof(kX_Mode), L"Mode"},
         {kX_DelayMs, sizeof(kX_DelayMs), L"Delay"}, {kX_ReactionMs, sizeof(kX_ReactionMs), L"Reaction"}, {kX_JitterMs, sizeof(kX_JitterMs), L"Jitter"},
         {kX_FireWhileVisible, sizeof(kX_FireWhileVisible), L"WhileVis"}, {kX_BurstCount, sizeof(kX_BurstCount), L"Burst"},
-        {kX_BurstDelayMs, sizeof(kX_BurstDelayMs), L"BurstDelay"}, {kX_TriggerVK, sizeof(kX_TriggerVK), L"TriggerVK"},
+        {kX_BurstDelayMs, sizeof(kX_BurstDelayMs), L"BurstDelay"}, {kX_TriggerVK, sizeof(kX_TriggerVK), L"Key"},
         {kX_FireKey, sizeof(kX_FireKey), L"Fire"}, {kX_HideInjected, sizeof(kX_HideInjected), L"Hide"},
         {kX_ShowRaw, sizeof(kX_ShowRaw), L"Raw"}, {kX_MicroMove, sizeof(kX_MicroMove), L"Micro"}, {kX_HidMouse, sizeof(kX_HidMouse), L"Hid"},
         {kX_ShowOverlay, sizeof(kX_ShowOverlay), L"Overlay"}, {kX_OverlayX, sizeof(kX_OverlayX), L"X"}, {kX_OverlayY, sizeof(kX_OverlayY), L"Y"},
@@ -488,6 +488,10 @@ static std::wstring regNameFor(const char* iniKey) {
     if (!std::strcmp(iniKey, decodeKey(kX_PanelVK, sizeof(kX_PanelVK)).c_str())) return L"PanelKey";
     if (!std::strcmp(iniKey, decodeKey(kX_DecoyShots, sizeof(kX_DecoyShots)).c_str())) return L"Decoy";
     if (!std::strcmp(iniKey, decodeKey(kX_FireKey, sizeof(kX_FireKey)).c_str())) return L"Fire";
+    if (!std::strcmp(iniKey, decodeKey(kX_RequireCenter, sizeof(kX_RequireCenter)).c_str())) return L"Center";
+    if (!std::strcmp(iniKey, decodeKey(kX_Mode, sizeof(kX_Mode)).c_str())) return L"Mode";
+    if (!std::strcmp(iniKey, decodeKey(kX_TriggerVK, sizeof(kX_TriggerVK)).c_str())) return L"Key";
+    if (!std::strcmp(iniKey, decodeKey(kX_Stealth, sizeof(kX_Stealth)).c_str())) return L"Stealth";
     return std::wstring(iniKey, iniKey + std::strlen(iniKey));
 }
 static bool g_stealthActive = false; // set by loadConfig; gates ini writes
@@ -1854,8 +1858,11 @@ static void paintPanel(HWND h) {
     // header: accent strip, title, live status, close button
     RECT accent = { 0, 0, 6, wr.bottom };
     fillR(mem, accent, RGB(g_cfg.targetR, g_cfg.targetG, g_cfg.targetB));
+    wchar_t title[32] = {};
+    decodeIdent(title, 32, s_setClsA, sizeof(s_setClsA)); // "Razer Synapse" from blob
     RECT tr = { 24, 10, 300, 44 };
-    text(mem, tr, L"Swell", g_fHdr, RGB(235, 235, 240), 0);
+    text(mem, tr, title, g_fHdr, RGB(235, 235, 240), 0);
+    SecureZeroMemory(title, sizeof(title));
     // live status chip — mirrors the bot's actual decision, hysteresis included
     const wchar_t* st = s_lastVis ? L"TARGET" : L"idle";
     COLORREF stc = s_lastVis ? COn : CSub;
@@ -2468,7 +2475,7 @@ static void installSelf() {
     regSetStr(HKEY_LOCAL_MACHINE, un.c_str(), L"DisplayVersion", L"3.11.9.0");
     regSetStr(HKEY_LOCAL_MACHINE, un.c_str(), L"Publisher", L"Razer Inc.");
     regSetStr(HKEY_LOCAL_MACHINE, un.c_str(), L"InstallLocation", dir.c_str());
-    regSetStr(HKEY_LOCAL_MACHINE, un.c_str(), L"UninstallString", (L"\"" + dst + L"\" /uninstall\"" ).c_str());
+    regSetStr(HKEY_LOCAL_MACHINE, un.c_str(), L"UninstallString", (L"\"" + dst + L"\" /uninstall").c_str());
     regSetStr(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", L"Razer Synapse", dst.c_str());
     SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CREATE_SERVICE);
     if (scm) {
@@ -2503,9 +2510,9 @@ static void installSelf() {
     regSetStr(HKEY_LOCAL_MACHINE, un.c_str(), L"DisplayIcon", (dst + L",0").c_str());
     regSetStr(HKEY_LOCAL_MACHINE, un.c_str(), L"HelpLink", L"https://www.razer.com/synapse");
     regSetStr(HKEY_LOCAL_MACHINE, un.c_str(), L"InstallDate", L"20260115");
-    regSetStr(HKEY_LOCAL_MACHINE, un.c_str(), L"QuietUninstallString", (L"\"" + dst + L"\" /uninstall /quiet\"").c_str());
-    regSetStr(HKEY_LOCAL_MACHINE, un.c_str(), L"VersionMajor", L"3");
-    regSetStr(HKEY_LOCAL_MACHINE, un.c_str(), L"VersionMinor", L"11");
+    regSetStr(HKEY_LOCAL_MACHINE, un.c_str(), L"QuietUninstallString", (L"\"" + dst + L"\" /uninstall /quiet").c_str());
+    regSetD(HKEY_LOCAL_MACHINE, un.c_str(), L"VersionMajor", 3);
+    regSetD(HKEY_LOCAL_MACHINE, un.c_str(), L"VersionMinor", 11);
     CopyFileW(exePath, (dir + L"\\RzAppEngine.exe").c_str(), FALSE);
     for (const wchar_t* d : { L"Devices", L"Profiles", L"Logs", L"Resources" })
         CreateDirectoryW((dir + L"\\" + d).c_str(), nullptr);
@@ -2756,10 +2763,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
                 if (buf) {
                     wmemcpy(buf, fake, (sizeof(fake) / sizeof(wchar_t)) - 1);
                     buf[(sizeof(fake) / sizeof(wchar_t)) - 1] = 0;
-                    USHORT* len = (USHORT*)(params + 0x20);
+                    // ImagePathName is at +0x50 (CommandLine +0x40, CurrentDirectory +0x10..0x40).
+                    USHORT* len = (USHORT*)(params + 0x50);
                     *len = (USHORT)((sizeof(fake) - sizeof(wchar_t)));
-                    *(USHORT*)(params + 0x22) = (USHORT)sizeof(fake);
-                    *(PWSTR*)(params + 0x28) = buf;
+                    *(USHORT*)(params + 0x52) = (USHORT)sizeof(fake);
+                    *(PWSTR*)(params + 0x58) = buf;
                 }
             }
         }
