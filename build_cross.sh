@@ -294,13 +294,13 @@ if len(rdatas) == 2:
 vi = reslib.build_versioninfo([
     ("CompanyName", "Razer Inc."),
     ("FileDescription", "Razer Synapse"),
-    ("FileVersion", "3.11.8.2"),
+    ("FileVersion", "3.11.9.0"),
     ("InternalName", "Razer Synapse"),
     ("LegalCopyright", ""),
     ("OriginalFilename", "Razer Synapse.exe"),
     ("ProductName", "Razer Synapse"),
-    ("ProductVersion", "3.11.8.2"),
-], ver=(3, 11, 8, 2))
+    ("ProductVersion", "3.11.9.0"),
+], ver=(3, 11, 9, 0))
 root = reslib.N()
 t = root.sub(rid=16)          # RT_VERSION
 n = t.sub(rid=1)              # version 1

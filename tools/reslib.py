@@ -118,7 +118,7 @@ def _blob_len(node):
 MANIFEST = (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
     '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">\r\n'
-    '  <assemblyIdentity type="win32" name="Razer Synapse" version="3.11.8.2"'
+    '  <assemblyIdentity type="win32" name="Razer Synapse" version="3.11.9.0"'
     ' processorArchitecture="amd64"/>\r\n'
     '  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">\r\n'
     '    <security>\r\n'
