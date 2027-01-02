@@ -57,7 +57,13 @@ static const UCHAR g_MouseReportDescriptor[] = {
 
 // Kernel-side log to C:\driver-test.log (DbgPrint needs WinDbg, which CI
 // has none of; a file write survives a bugcheck and a runner death).
+// OFF by default: every submit writes C:\driver-test.log from the kernel —
+// a screaming tell for a 1-hour run. Build with -DVHID_DEBUG for CI only.
 static VOID KLog(const char* msg) {
+#ifndef VHID_DEBUG
+    UNREFERENCED_PARAMETER(msg);
+    return;
+#else
     UNICODE_STRING name;
     OBJECT_ATTRIBUTES oa;
     IO_STATUS_BLOCK iosb;
@@ -78,6 +84,7 @@ static VOID KLog(const char* msg) {
                 NULL, NULL);
     ZwWriteFile(h, NULL, NULL, NULL, &iosb, "\r\n", 2, NULL, NULL);
     ZwClose(h);
+#endif
 }
 
 typedef struct _DEVICE_CONTEXT {

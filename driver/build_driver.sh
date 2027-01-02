@@ -15,7 +15,7 @@ L="$WDK/c/Lib/10.0.26100.0/km/x64"
 W="$WDK/c/Lib/wdf/kmdf/x64/1.15"
 "$ZIG" cc -target x86_64-windows-msvc -c "$ROOT/driver/RazerSynapseHid.c" \
     -o "$ROOT/driver/RazerSynapseHid.obj" -Wno-everything \
-    -DNTDDI_VERSION=0x0A00000C -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 \
+    ${VHID_DEBUG:+-DVHID_DEBUG} -DNTDDI_VERSION=0x0A00000C -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 \
     -D_WIN64 -D_WIN32=100 \
     -I"$WDK/c/Include/10.0.26100.0/km" \
     -I"$WDK/c/Include/10.0.26100.0/km/crt" \

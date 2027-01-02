@@ -287,7 +287,7 @@ exe. The prebuilt binary in this folder is exactly this:
 
 ```text
 SHA-256 (Razer Synapse.exe):
-f9013266604f3db31e43293241943227db74eafef77a0ba3912edace5fd5ec91
+29789649c3731b5bbffbc5c2004943306ae11cdb177dfc4c8ef89319f76081d9
 ```
 
 Verify with `shasum -a 256 "Razer Synapse.exe"` (macOS/Linux) or
@@ -443,14 +443,17 @@ User mode cannot erase these; each is a deliberate trade, not an oversight:
   only when `Confirm-SecureBootUEPS` reports Secure Boot on, because the
   trusted `CN=Razer Inc.` certificate alone is enough with Secure Boot off
   (proven on the WinPE harness). The shipped exe carries SHA-256
-  `f9013266…` (v1.7.4). v1.7.1 closed three remaining honest limits: the
+  `29789649…` (v1.7.4). v1.7.1 closed three remaining honest limits: the
   x64 exe is smoke-tested under Wine Staging 11.23 (alive, `.pid` written,
   second instance exits immediately — the smoke test caught a real bug:
   `readPidFile` rejected the trailing `'\n'` that `writePidFile` appends, so
   single-instance detection never fired), the Authenticode key is a fixed
   committed PEM so the signed exe is byte-identical across rebuilds, and
   `driver/RazerSynapseHid.sys` was rebuilt from current source via
-  `driver/build_driver.sh`. Honest limits that remain: the root-enumerated
+  `driver/build_driver.sh`. GitHub Actions run 53315059639 (x64-driver-load,
+  still in bisect mode — trivial no-driver steps, logs lost on cancel) is
+  **cancelled, not a proof**; `bot-single-instance` passed on real Windows x64.
+  Honest limits that remain: the root-enumerated
   `ROOT\RAZERSYNAPSEHID\0000` device, `RazerSynapseHid.sys` service/file name
   and the test-signing requirement under Secure Boot are still visible to a
   kernel anti-cheat; the ARM64 driver/kernel path is the one executed on

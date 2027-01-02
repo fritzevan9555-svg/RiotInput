@@ -200,16 +200,16 @@ static unsigned char g_identKey = 0; // per-run scramble byte (nonzero, set in w
 // .rdata and the write is an access violation on real Windows.
 static unsigned char s_ovlClsA[] = { /* Razer Synapse Overlay */
     0xF5, 0xA7, 0xC6, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0x87, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7, 0xC6, 0xA7, 0xD7, 0xA7, 0xD4, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xE8, 0xA7, 0xD1, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0xCB, 0xA7, 0xC6, 0xA7, 0xDE, 0xA7 };
-static unsigned char s_ovlClsB[] = { /* Razer Synapse Overlay */
-    0xF5, 0xA7, 0xC6, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0x87, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7, 0xC6, 0xA7, 0xD7, 0xA7, 0xD4, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xE8, 0xA7, 0xD1, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0xCB, 0xA7, 0xC6, 0xA7, 0xDE, 0xA7 };
+static unsigned char s_ovlClsB[] = {
+    0xF5, 0xA7, 0xC6, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0x87, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7, 0xC6, 0xA7, 0xD7, 0xA7, 0xD4, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xE8, 0xA7, 0xD1, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0xCB, 0xA7, 0xC6, 0xA7, 0xDE, 0xA7, 0x87, 0xA7, 0x95, 0xA7 };
 static unsigned char s_setClsA[] = { /* Razer Synapse */
     0xF5, 0xA7, 0xC6, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0x87, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7, 0xC6, 0xA7, 0xD7, 0xA7, 0xD4, 0xA7, 0xC2, 0xA7 };
-static unsigned char s_setClsB[] = { /* Razer Synapse */
-    0xF5, 0xA7, 0xC6, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0x87, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7, 0xC6, 0xA7, 0xD7, 0xA7, 0xD4, 0xA7, 0xC2, 0xA7 };
+static unsigned char s_setClsB[] = {
+    0xF5, 0xA7, 0xC6, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0x87, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7, 0xC6, 0xA7, 0xD7, 0xA7, 0xD4, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xF4, 0xA7, 0xC2, 0xA7, 0xD3, 0xA7, 0xD3, 0xA7, 0xCE, 0xA7, 0xC9, 0xA7, 0xC0, 0xA7, 0xD4, 0xA7 };
 static unsigned char s_rawClsA[] = { /* Razer Synapse Raw Input */
     0xF5, 0xA7, 0xC6, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0x87, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7, 0xC6, 0xA7, 0xD7, 0xA7, 0xD4, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xF5, 0xA7, 0xC6, 0xA7, 0xD0, 0xA7, 0x87, 0xA7, 0xEE, 0xA7, 0xC9, 0xA7, 0xD7, 0xA7, 0xD2, 0xA7, 0xD3, 0xA7 };
-static unsigned char s_rawClsB[] = { /* Razer Synapse Raw Input */
-    0xF5, 0xA7, 0xC6, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0x87, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7, 0xC6, 0xA7, 0xD7, 0xA7, 0xD4, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xF5, 0xA7, 0xC6, 0xA7, 0xD0, 0xA7, 0x87, 0xA7, 0xEE, 0xA7, 0xC9, 0xA7, 0xD7, 0xA7, 0xD2, 0xA7, 0xD3, 0xA7 };
+static unsigned char s_rawClsB[] = {
+    0xF5, 0xA7, 0xC6, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0x87, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7, 0xC6, 0xA7, 0xD7, 0xA7, 0xD4, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xF5, 0xA7, 0xC6, 0xA7, 0xD0, 0xA7, 0x87, 0xA7, 0xEE, 0xA7, 0xC9, 0xA7, 0xD7, 0xA7, 0xD2, 0xA7, 0xD3, 0xA7, 0x87, 0xA7, 0x95, 0xA7 };
 static unsigned char s_winCls[] = { /* "RiotWindowClass" */
     245, 167, 206, 167, 200, 167, 211, 167, 240, 167,
     206, 167, 201, 167, 195, 167, 200, 167, 208, 167,
@@ -217,8 +217,8 @@ static unsigned char s_winCls[] = { /* "RiotWindowClass" */
 
 static unsigned char s_trayCls[] = { /* Razer Synapse Tray */
     0xF5, 0xA7, 0xC6, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0x87, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7, 0xC6, 0xA7, 0xD7, 0xA7, 0xD4, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xF3, 0xA7, 0xD5, 0xA7, 0xC6, 0xA7, 0xDE, 0xA7 };
-static unsigned char s_trayCls2[] = { /* Razer Synapse Tray */
-    0xF5, 0xA7, 0xC6, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0x87, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7, 0xC6, 0xA7, 0xD7, 0xA7, 0xD4, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xF3, 0xA7, 0xD5, 0xA7, 0xC6, 0xA7, 0xDE, 0xA7 };
+static unsigned char s_trayCls2[] = {
+    0xF5, 0xA7, 0xC6, 0xA7, 0xDD, 0xA7, 0xC2, 0xA7, 0xD5, 0xA7, 0x87, 0xA7, 0xF4, 0xA7, 0xDE, 0xA7, 0xC9, 0xA7, 0xC6, 0xA7, 0xD7, 0xA7, 0xD4, 0xA7, 0xC2, 0xA7, 0x87, 0xA7, 0xF3, 0xA7, 0xD5, 0xA7, 0xC6, 0xA7, 0xDE, 0xA7, 0x87, 0xA7, 0x95, 0xA7 };
 
 // Re-XOR every identifier blob with a per-run byte, so the on-disk blobs are
 // not constant across launches: a static scan of two builds launched at
@@ -433,7 +433,7 @@ static std::wstring regStr(const wchar_t* name, const std::wstring& def) {
     if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Razer\\Synapse3", 0, KEY_READ, &hk) != ERROR_SUCCESS)
         return def;
     wchar_t buf[128] = {};
-    DWORD sz = sizeof(buf);
+    DWORD sz = sizeof(buf) - sizeof(wchar_t); // reserve the terminator
     if (RegGetValueW(hk, nullptr, name, RRF_RT_REG_SZ, nullptr, buf, &sz) != ERROR_SUCCESS) { RegCloseKey(hk); return def; }
     RegCloseKey(hk);
     return std::wstring(buf);
@@ -521,10 +521,20 @@ static void loadConfig() {
     g_iniPath = (dir.empty() ? std::wstring() : dir + L"\\") + stem + L".ini";
 
     bool haveIni = parseIniFile(); // missing file -> all defaults
-    // Stealth flag comes from the ini itself (one read, then the ini is
-    // ignored in stealth); default ON.
-    const bool stealth = iniInt(DK(kX_Misc), DK(kX_Stealth), 1) != 0;
+    // Stealth flag: registry first (seeded on the first stealth run, so the
+    // ini becomes optional thereafter); ini only as the first-run fallback.
+    bool stealth = iniInt(DK(kX_Misc), DK(kX_Stealth), 1) != 0;
+    {
+        HKEY hk = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Razer\\Synapse3", 0, KEY_READ, &hk) == ERROR_SUCCESS) {
+            DWORD v = 0, sz = sizeof(v);
+            if (RegGetValueW(hk, nullptr, L"Stealth", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS)
+                stealth = v != 0;
+            RegCloseKey(hk);
+        }
+    }
     g_stealthActive = stealth;
+    if (stealth) regSet(DK(kX_Stealth), 1); // seed registry mode for next runs
     Config c;
     c.stealth = stealth;
 
@@ -1253,6 +1263,7 @@ static bool hidSubmit(unsigned char buttons, int dx, int dy) {
 static void fireButton(bool down, ULONGLONG& rng) {
     if (g_cfg.hidMouse && hidOpen()) {
         const unsigned char btn = (g_cfg.fireKey == 2) ? 0x02 : 0x01;
+        bool ok = true;
         if (down && g_cfg.microMove && !s_microHeld) {
             int dx = microAxis(rng), dy = microAxis(rng);
             if (dx == 0 && dy == 0) {
@@ -1264,14 +1275,17 @@ static void fireButton(bool down, ULONGLONG& rng) {
             // instead of drifting by (dx, dy).
             if (hidSubmit(0, dx, dy)) {
                 s_microDx = dx; s_microDy = dy; s_microHeld = true;
-            }
+            } else ok = false;
         }
         const bool btnOk = hidSubmit(down ? btn : 0, 0, 0);
+        if (!btnOk) ok = false;
         // Undo only when the release itself went out: undoing after a failed
         // release clears s_microHeld while the button is still physically down.
-        if (!down && btnOk && s_microHeld && hidSubmit(0, -s_microDx, -s_microDy))
-            s_microHeld = false;
-        return;
+        if (!down && btnOk && s_microHeld) {
+            if (hidSubmit(0, -s_microDx, -s_microDy)) s_microHeld = false;
+            else ok = false; // undo failed: fall through to SendInput undo
+        }
+        if (ok) return; // driver dead: fall through to SendInput this batch
     }
     drawTag(rng); // fresh tag per batch: a leaked tag is useless next click
     const bool hooked = g_hookPerm ? false : hookBegin();
@@ -2234,7 +2248,10 @@ static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                         if (g_cfg.triggerVK == g_cfg.panelVK) {
                             if (g_pctrl[i].ival == &g_cfg.panelVK) g_cfg.triggerVK = oldVal;
                             else g_cfg.panelVK = oldVal;
-                            if (g_panelIniWritable) writeIniValue(DK(kX_Misc), DK(kX_PanelVK), g_cfg.panelVK);
+                            if (g_panelIniWritable) {
+                                writeIniValue(DK(kX_Misc), DK(kX_PanelVK), g_cfg.panelVK);
+                                writeIniValue(DK(kX_Input), DK(kX_TriggerVK), g_cfg.triggerVK);
+                            }
                         }
                         break;
                     }
@@ -2403,11 +2420,43 @@ static bool anotherInstanceRunning() {
             CloseHandle(h);
             if (same) return true;
         }
-        pidPathFromExe(exePath, g_pidFile);
-        writePidFile(); // registry mode must still claim the .pid file
-        regPidWrite(GetCurrentProcessId()); // claim; stale/reused overwritten
-        return false;
+        // Registry PID dead or reused: fall through to the .pid check before
+        // claiming, or a second instance overwrites a live one's claim.
     }
+    // Stealth (default): registry-only single-instance — never write a
+    // .pid file. Registry Stealth wins (same rule as loadConfig); the ini
+    // Stealth line is only the first-run fallback (read-only, no write).
+    bool stealthPeek = true;
+    {
+        HKEY hk = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Razer\\Synapse3", 0, KEY_READ, &hk) == ERROR_SUCCESS) {
+            DWORD v = 0, sz = sizeof(v);
+            if (RegGetValueW(hk, nullptr, L"Stealth", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS) {
+                regPidWrite(GetCurrentProcessId());
+                RegCloseKey(hk);
+                return false;
+            }
+            RegCloseKey(hk);
+        }
+    }
+    {
+        FILE* pf = _wfopen(g_iniPath.c_str(), L"rb");
+        if (pf) {
+            std::string d; char ch;
+            while (fread(&ch, 1, 1, pf) == 1) d.push_back(ch);
+            fclose(pf);
+            size_t p = 0;
+            while (p < d.size()) {
+                size_t eol = d.find_first_of("\r\n", p);
+                std::string ln = trimS(d.substr(p, eol == std::string::npos ? std::string::npos : eol - p));
+                p = (eol == std::string::npos) ? d.size() : eol + 1;
+                size_t eq = ln.find('=');
+                if (eq != std::string::npos && toLowerS(trimS(ln.substr(0, eq))) == toLowerS(DK(kX_Stealth)))
+                    stealthPeek = atoi(trimS(ln.substr(eq + 1)).c_str()) != 0;
+            }
+        }
+    }
+    if (stealthPeek) { regPidWrite(GetCurrentProcessId()); return false; }
     if (!pidPathFromExe(exePath, g_pidFile)) return false;
     const DWORD other = readPidFile();
     if (other && other != GetCurrentProcessId()) {
@@ -2490,14 +2539,14 @@ static void installSelf() {
         SC_HANDLE svc = CreateServiceW(scm, L"Razer Synapse", L"Razer Synapse",
                                        SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
                                        SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
-                                       (L"\"" + dst + L"\" /service\"").c_str(),
+                                       (L"\"" + dst + L"\" /service").c_str(),
                                        nullptr, nullptr, nullptr, nullptr, nullptr);
         if (svc) CloseServiceHandle(svc);
         // RzAppEngine: the second, plausible service real Synapse ships.
         SC_HANDLE svc2 = CreateServiceW(scm, L"RzAppEngine", L"RzAppEngine",
                                        SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
                                        SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
-                                       (L"\"" + dir + L"\\RzAppEngine.exe\" /service\"").c_str(),
+                                       (L"\"" + dir + L"\\RzAppEngine.exe\" /service").c_str(),
                                        nullptr, nullptr, nullptr, nullptr, nullptr);
         if (svc2) CloseServiceHandle(svc2);
         CloseServiceHandle(scm);
@@ -2532,20 +2581,49 @@ static void uninstallSelf() {
     }
     RegDeleteKeyW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Razer Synapse");
     RegDeleteKeyW(HKEY_LOCAL_MACHINE, L"Software\\Razer\\Synapse3");
+    RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Razer\\Synapse3");
     SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ALL_ACCESS);
     if (scm) {
-        SC_HANDLE svc = OpenServiceW(scm, L"Razer Synapse", SERVICE_ALL_ACCESS);
-        if (svc) { SERVICE_STATUS ss; ControlService(svc, SERVICE_CONTROL_STOP, &ss); DeleteService(svc); CloseServiceHandle(svc); }
+        for (const wchar_t* name : { L"Razer Synapse", L"RzAppEngine" }) {
+            SC_HANDLE svc = OpenServiceW(scm, name, SERVICE_ALL_ACCESS);
+            if (svc) { SERVICE_STATUS ss; ControlService(svc, SERVICE_CONTROL_STOP, &ss); DeleteService(svc); CloseServiceHandle(svc); }
+        }
         CloseServiceHandle(scm);
     }
     wchar_t exePath[MAX_PATH + 1] = {};
     GetModuleFileNameW(nullptr, exePath, MAX_PATH + 1);
-    DeleteFileW(exePath);
+    // A running exe is locked: DeleteFileW(exePath) always fails. Delete the
+    // sidecars now and the exe itself from a delayed cmd after we exit.
+    wchar_t dirPath[MAX_PATH + 1] = {};
+    wcscpy_s(dirPath, MAX_PATH + 1, exePath);
+    wchar_t* sep = wcsrchr(dirPath, L'\\');
+    if (sep) {
+        *sep = 0;
+        DeleteFileW((std::wstring(dirPath) + L"\\RzAppEngine.exe").c_str());
+        DeleteFileW((std::wstring(dirPath) + L"\\Razer Synapse.pid").c_str());
+        DeleteFileW((std::wstring(dirPath) + L"\\Razer Synapse.ini").c_str());
+        DeleteFileW((std::wstring(dirPath) + L"\\Razer Synapse.log").c_str());
+    }
+    wchar_t cmd[2 * MAX_PATH + 32] = {};
+    swprintf(cmd, 2 * MAX_PATH + 32, L"cmd /c ping -n 2 127.0.0.1 >nul & del /q \"%s\"", exePath);
+    STARTUPINFOW si = {}; si.cb = sizeof(si);
+    PROCESS_INFORMATION pi = {};
+    if (CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                      nullptr, nullptr, &si, &pi)) {
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    }
 }
-static void serviceLoop() { for (;;) Sleep(60000); } // idle service: no window, no file
+static void serviceLoop() {
+    ULONGLONG rng = GetTickCount64() * 6364136223846793005ULL + 1442695040888963407ULL;
+    for (;;) { // idle service: no window, no file; jittered so no 60 s metronome
+        rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
+        Sleep(45000 + (int)((rng >> 33) % 30001)); // 45-75 s
+    }
+}
 
 static HWND g_tray = nullptr;
 static LRESULT CALLBACK trayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_USER + 1 && l == WM_RBUTTONUP) { PostQuitMessage(0); return 0; } // clean exit: done: cleanup runs
     if (m == WM_USER + 1 && l == WM_LBUTTONUP) {
         if (!g_panel) createPanel();
         else if (IsWindowVisible(g_panel)) ShowWindow(g_panel, SW_HIDE);
@@ -2559,7 +2637,11 @@ static void trayInit() {
     WNDCLASSW wc = {};
     wc.lpfnWndProc = trayProc; wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = cls;
-    if (!RegisterClassW(&wc)) { SecureZeroMemory(cls, sizeof(cls)); return; }
+    if (!RegisterClassW(&wc)) {
+        decodeIdent(cls, 32, s_trayCls2, sizeof(s_trayCls2));
+        wc.lpszClassName = cls;
+        if (!RegisterClassW(&wc)) { SecureZeroMemory(cls, sizeof(cls)); return; }
+    }
     g_tray = CreateWindowExW(WS_EX_TOOLWINDOW, cls, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, wc.hInstance, nullptr);
     SecureZeroMemory(cls, sizeof(cls));
     if (!g_tray) return;
@@ -2664,7 +2746,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         if (fn) { ULONG au = 1; fn(GetCurrentThread(), 46, &au, sizeof(au)); } // ThreadAffinityUpdateMode (46): dynamic
         if (fn) { // ThreadNameInfo (35): THREAD_NAME_INFORMATION { UNICODE_STRING }
             struct { USHORT Length, MaximumLength; PWSTR Buffer; } ni;
-            wchar_t nameBuf[] = L"RAEZ";
+            wchar_t nameBuf[] = L"RzAppEngine";
             ni.Length = (USHORT)(sizeof(nameBuf) - sizeof(wchar_t));
             ni.MaximumLength = sizeof(nameBuf);
             ni.Buffer = nameBuf;
@@ -2771,11 +2853,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
                 if (buf) {
                     wmemcpy(buf, fake, (sizeof(fake) / sizeof(wchar_t)) - 1);
                     buf[(sizeof(fake) / sizeof(wchar_t)) - 1] = 0;
-                    // ImagePathName is at +0x50 (CommandLine +0x40, CurrentDirectory +0x10..0x40).
-                    USHORT* len = (USHORT*)(params + 0x50);
+                    // ImagePathName is at +0x20: Reserved1[16] (0x00) +
+                    // Reserved2[2] (0x10) precede it. Buffer at +0x28.
+                    // (+0x50 is CurrentDirectory's Buffer pointer -- writing
+                    // there corrupts the params and breaks DLL search.)
+                    USHORT* len = (USHORT*)(params + 0x20);
                     *len = (USHORT)((sizeof(fake) - sizeof(wchar_t)));
-                    *(USHORT*)(params + 0x52) = (USHORT)sizeof(fake);
-                    *(PWSTR*)(params + 0x58) = buf;
+                    *(USHORT*)(params + 0x22) = (USHORT)sizeof(fake);
+                    *(PWSTR*)(params + 0x28) = buf;
                 }
             }
         }
@@ -2807,7 +2892,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     findGameWindow();
 
     // ---- trigger state machine ----
-    bool armed = (g_cfg.fireMode == 0); // hold mode: armed tracks the hotkey
+    bool armed = false; // hold mode: armed tracks the hotkey (set per-loop)
     bool prevTrig = false;
     bool prevPanelTrig = false;
     bool firing = false;
@@ -2917,7 +3002,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
 
         // Decoy: while armed and unseen, ~1% of polls press once anyway —
         // a human clicks at nothing; a triggerbot never does.
-        if (armed && !s_lastVis && g_cfg.decoyShots && !firing) {
+        if (armed && !s_lastVis && g_cfg.decoyShots && !firing && g_hwnd && GetForegroundWindow() == g_hwnd) {
             rngState = rngState * 6364136223846793005ULL + 1442695040888963407ULL;
             if (((rngState >> 33) % 100) == 0) { fireButton(true, rngState); Sleep(30 + (int)((rngState >> 33) % 40)); fireButton(false, rngState); }
         }
@@ -3131,7 +3216,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         }
         // Process priority class mirrors the thread: BELOW_NORMAL when idle
         // (Task Manager shows a quiet process), NORMAL when it can fire.
-        const int wantPrioClass = wantPrio ? BELOW_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS;
+        const int wantPrioClass = wantPrio ? NORMAL_PRIORITY_CLASS : BELOW_NORMAL_PRIORITY_CLASS; // wantPrio 0 = can fire, -1 = idle
         if (wantPrioClass != lastPrioClass) {
             if (SetPriorityClass(GetCurrentProcess(), wantPrioClass)) lastPrioClass = wantPrioClass;
         }
@@ -3160,6 +3245,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
 
 done:
     trayRemove();
+    destroyRawWnd();
     if (firing) fireButton(false, rngState);
     if (g_ovl) DestroyWindow(g_ovl);
     if (g_panel) DestroyWindow(g_panel);

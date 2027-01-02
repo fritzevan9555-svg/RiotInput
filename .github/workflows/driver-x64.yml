@@ -49,7 +49,7 @@ jobs:
         shell: bash
         run: |
           set -e
-          sh driver/build_driver.sh "$RUNNER_TEMP/wdk" "$RUNNER_TEMP/sdk"
+          VHID_DEBUG=1 sh driver/build_driver.sh "$RUNNER_TEMP/wdk" "$RUNNER_TEMP/sdk" # CI-only: kernel C:\driver-test.log writes
           "$ZIG" c++ -O2 -target x86_64-windows-gnu -o driver/test_hid.exe driver/test_hid.cpp
           ls -la driver/RazerSynapseHid.sys driver/test_hid.exe
 
